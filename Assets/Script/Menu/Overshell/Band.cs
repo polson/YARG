@@ -879,7 +879,7 @@ namespace YARG.Menu.Overshell
         }
 
         public Card FindHolder(Card picker, YargProfile target) =>
-            Seating.CardsInSeatOrder.FirstOrDefault(card => card != picker && card.Player.Profile == target);
+            Seating.CardsInSeatOrder.FirstOrDefault(card => card != picker && card.Player.Profile == target && !card.Player.Profile.IsBot);
 
         public bool TakingDisruptsHolder(Card picker, YargProfile target)
         {
