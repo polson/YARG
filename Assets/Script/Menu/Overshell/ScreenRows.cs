@@ -335,8 +335,11 @@ namespace YARG.Menu.Overshell
             else
             {
                 AddMissingMicrophonesWarning(card, rows);
-                string readyKey = card.IsReady ? "Unready" : "Ready";
-                rows.Add(ShownRow.ReadyButton(_game.Text($"Menu.DifficultySelect.Band.{readyKey}")));
+                if (!profile.IsBot)
+                {
+                    string readyKey = card.IsReady ? "Unready" : "Ready";
+                    rows.Add(ShownRow.ReadyButton(_game.Text($"Menu.DifficultySelect.Band.{readyKey}")));
+                }
             }
 
             var instruments = _band.Rules.PickerOptions(card);
