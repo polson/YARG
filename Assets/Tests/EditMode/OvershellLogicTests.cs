@@ -34,8 +34,7 @@ namespace YARG.Tests.EditMode
         private static object NewBand()
         {
             var game = Activator.CreateInstance(GameType);
-            var rules = Activator.CreateInstance(RulesType, game);
-            return Activator.CreateInstance(BandType, game, rules);
+            return Activator.CreateInstance(BandType, game);
         }
 
         private static object AddCard(object band, object player, object joinDevice = null) =>
@@ -95,6 +94,9 @@ namespace YARG.Tests.EditMode
                 .GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)
                 .SetValue(target, value);
         }
+
+        private static void SetRules(object band, object songs) => BandType.GetProperty("Rules")
+            .SetValue(band, Activator.CreateInstance(RulesType, Get(band, "Game"), songs));
 
         private static object ParseEnum(Type type, string name) => Enum.Parse(type, name);
 
@@ -271,16 +273,13 @@ namespace YARG.Tests.EditMode
                 Call(card, "TryToggleReady", true);
             }
 
-            return card;
+            return band;
         }
-
-        private static object BandOf(object card) => Get(card, "Band");
 
         [Test]
         public void CanStartReadyCardStartsSong()
         {
-            var card = EverywhereBandWithCard(ready: true);
-            var band = BandOf(card);
+            var band = EverywhereBandWithCard(ready: true);
 
             Assert.That(Get(band, "CanStart"), Is.True);
             Assert.That(Get(band, "ConfirmEnabled"), Is.True);
@@ -298,8 +297,7 @@ namespace YARG.Tests.EditMode
         [Test]
         public void CanStartEverywhereReadyCardStartsSong()
         {
-            var card = EverywhereBandWithCard(ready: true);
-            var band = BandOf(card);
+            var band = EverywhereBandWithCard(ready: true);
 
             Assert.That(Get(band, "CanStart"), Is.True);
             Assert.That(Get(band, "ConfirmEnabled"), Is.True);
@@ -308,8 +306,7 @@ namespace YARG.Tests.EditMode
         [Test]
         public void CanStartEverywhereUnreadyCardBlocksStartButNotGreen()
         {
-            var card = EverywhereBandWithCard(ready: false);
-            var band = BandOf(card);
+            var band = EverywhereBandWithCard(ready: false);
 
             Assert.That(Get(band, "CanStart"), Is.False);
             Assert.That(Get(band, "ConfirmEnabled"), Is.True);
@@ -339,7 +336,7 @@ namespace YARG.Tests.EditMode
                 null,
                 true);
             SetField(band, "_state", Enum.Parse(StripModeType, "Song"));
-            SetField(band, "_songs", careerChoice);
+            SetRules(band, careerChoice);
 
             var botProfile = new YargProfile { IsBot = true };
             var card = AddCard(band, NewPlayer(botProfile));
@@ -392,14 +389,15 @@ namespace YARG.Tests.EditMode
             var card = AddCard(band, NewPlayer(new YargProfile()));
             AddCard(band, NewPlayer(new YargProfile()));
 
+            var actions = Activator.CreateInstance(Production("YARG.Menu.Overshell.CardActions"), band);
             var moveLeft = RowPickType.GetMethod("MoveSeat").Invoke(null, new object[] { -1 });
             Assert.That(Get(moveLeft, "Direction"), Is.EqualTo(-1));
             Assert.That(Get(moveLeft, "Kind").ToString(), Is.EqualTo("MoveSeat"));
 
-            Call(card, "Pick", moveLeft, 0, false);
+            Call(actions, "Pick", card, moveLeft, 0, false);
             Assert.That(SeatPlayerAt(band, 0), Is.SameAs(Get(card, "Player")));
 
-            Call(card, "Pick", moveLeft, -1, false);
+            Call(actions, "Pick", card, moveLeft, -1, false);
             Assert.That(SeatPlayerAt(band, 0), Is.SameAs(Get(card, "Player")));
         }
 

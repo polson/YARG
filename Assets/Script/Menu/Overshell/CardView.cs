@@ -119,6 +119,9 @@ namespace YARG.Menu.Overshell
         private readonly Dictionary<RowView, MicDevice> _meterFills = new();
 
         private Card _cardModel;
+        private Band _band;
+        private CardActions _actions;
+        private ShownScreen _shownScreen;
         private MicMetering _metering;
         private RowPools _pools;
         private ScreenRows _screenRows;
@@ -230,7 +233,7 @@ namespace YARG.Menu.Overshell
                 meter.Key.SetMeterLevel(_metering.LevelOf(meter.Value));
             }
 
-            float level = _cardModel.Band.IsShowingCards && !_cardModel.IsJoining
+            float level = _band.IsShowingCards && !_cardModel.IsJoining
                 ? _metering.LevelOfPlayer(_cardModel.Player)
                 : 0f;
             SetMicLevelInternal(level);
@@ -246,16 +249,19 @@ namespace YARG.Menu.Overshell
             }
         }
 
-        public void BindCard(Card card, MicMetering metering, RowPools pools, ScreenRows rows,
-            DifficultyRing ringTemplate)
+        public void BindCard(Card card, Band band, CardActions actions, MicMetering metering, RowPools pools,
+            ScreenRows rows, DifficultyRing ringTemplate)
         {
             _cardModel = card;
+            _band = band;
+            _actions = actions;
             _metering = metering;
             _pools = pools;
             _screenRows = rows;
             _ringTemplate = ringTemplate;
-            _game = card.Band.Game;
+            _game = band.Game;
             card.Changed += OnCardChanged;
+            Redraw(CardUpdate.Refresh());
         }
 
         public void DisposeView()
@@ -270,7 +276,7 @@ namespace YARG.Menu.Overshell
 
         public void SetFocused(bool focused, bool keyboardSuppressesFocus)
         {
-            bool isFocused = _cardModel.Band.IsEverywhere ||
+            bool isFocused = _band.IsEverywhere ||
                 (focused && !keyboardSuppressesFocus);
             var model = _cardModel;
             Color playerColor = model.IsJoining
@@ -331,10 +337,10 @@ namespace YARG.Menu.Overshell
                     Confirm();
                     return true;
                 case KeyAction.Back:
-                    _cardModel.Back();
+                    _actions.Back(_cardModel);
                     return true;
                 case KeyAction.Start:
-                    _cardModel.ToggleExpanded();
+                    _actions.ToggleExpanded(_cardModel);
                     return true;
                 default:
                     return false;
@@ -373,7 +379,7 @@ namespace YARG.Menu.Overshell
 
         private void Confirm()
         {
-            if (_cardModel.Expand())
+            if (_actions.Expand(_cardModel))
             {
                 return;
             }
@@ -501,13 +507,13 @@ namespace YARG.Menu.Overshell
                 eventData.position,
                 eventData.pressEventCamera);
             bool onHeader = !onRows;
-            if (onHeader && _cardModel.Band.CanClickCards && _editing != null)
+            if (onHeader && _band.CanClickCards && _editing != null)
             {
                 EndEditing();
                 return;
             }
 
-            _cardModel.ClickCard(onHeader);
+            _actions.ClickCard(_cardModel, onHeader);
         }
 
         public void OnScroll(PointerEventData eventData) => _scroll.OnScroll(eventData);
@@ -530,6 +536,11 @@ namespace YARG.Menu.Overshell
                     SlideDownAndCollapse(() => Redraw(update));
                     break;
                 default:
+                    if (update.OnlyIfDifferent && IsUpToDate())
+                    {
+                        break;
+                    }
+
                     if (!TryRefreshPositionRows(update))
                     {
                         Redraw(update);
@@ -539,10 +550,17 @@ namespace YARG.Menu.Overshell
             }
         }
 
+        private bool IsUpToDate()
+        {
+            bool finishesCollapsing = IsCollapsing && _cardModel.IsCollapsed;
+            return finishesCollapsing || _screenRows.For(_cardModel).LooksLike(_shownScreen);
+        }
+
         private void Redraw(CardUpdate update)
         {
             var restore = ChooseRowsToRestore(update);
             var content = _screenRows.For(_cardModel);
+            _shownScreen = content;
             BeginContent(content.Header);
             _meterFills.Clear();
             foreach (var shown in content.Rows)
@@ -597,6 +615,7 @@ namespace YARG.Menu.Overshell
                 }
             }
 
+            _shownScreen = content;
             var selectedRowKey = update.SelectRow ?? SelectedRowKey;
             for (int rowIndex = 0; rowIndex < _rows.Count; rowIndex++)
             {
@@ -910,13 +929,19 @@ namespace YARG.Menu.Overshell
         }
 
         private void OnRowHoverEntered(RowView row) =>
-            _cardModel.HoverRow(row: row.Shown?.Key, _selectionFromMouse);
+            _actions.HoverRow(_cardModel, row.Shown?.Key, _selectionFromMouse);
 
         private void OnRowPicked(RowView row) =>
-            _cardModel.Pick(row.Shown.Pick, stepDirection: 0, toggleOn: false);
+            PickRow(row.Shown, stepDirection: 0, toggleOn: false);
 
         private void OnRowStepped(RowView row, int direction) =>
-            _cardModel.Pick(row.Shown.Pick, direction, toggleOn: false);
+            PickRow(row.Shown, direction, toggleOn: false);
+
+        private void PickRow(ShownRow shown, int stepDirection, bool toggleOn) => _actions.Pick(
+            card: _cardModel,
+            pick: shown.Pick,
+            stepDirection: stepDirection,
+            toggleOn: toggleOn);
 
         private void ScrollToSelection()
         {
@@ -1036,7 +1061,7 @@ namespace YARG.Menu.Overshell
             toggle.Initialize(
                 title: shown.Body,
                 active: shown.ToggleOn,
-                activeChangedCallback: on => _cardModel.Pick(shown.Pick, stepDirection: 0, toggleOn: on));
+                activeChangedCallback: on => PickRow(shown, stepDirection: 0, toggleOn: on));
             toggle.CenterTitle();
             _nav.AddNavigatable(toggle);
             return Track(row, shown);
