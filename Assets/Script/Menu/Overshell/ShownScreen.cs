@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEngine;
 using YARG.Core;
 using YARG.Core.Audio;
@@ -258,6 +259,38 @@ namespace YARG.Menu.Overshell
         public Instrument RingSelected { get; private set; }
         public SongEntry RingSong { get; private set; }
 
+        public bool LooksLike(ShownRow other) =>
+            Kind == other.Kind &&
+            Nullable.Equals(Key, other.Key) &&
+            Header == other.Header &&
+            Body == other.Body &&
+            AccentColor == other.AccentColor &&
+            SelectedAccentColor == other.SelectedAccentColor &&
+            BodyColor == other.BodyColor &&
+            IsEnabled == other.IsEnabled &&
+            IsDefault == other.IsDefault &&
+            IsCurrent == other.IsCurrent &&
+            WrapIfLong == other.WrapIfLong &&
+            BaseHeight == other.BaseHeight &&
+            AllowTinyText == other.AllowTinyText &&
+            StepperText == other.StepperText &&
+            SeatTag?.SeatNumber == other.SeatTag?.SeatNumber &&
+            SeatTag?.DotColor == other.SeatTag?.DotColor &&
+            ToggleOn == other.ToggleOn &&
+            ShowsSameRings(other);
+
+        private bool ShowsSameRings(ShownRow other)
+        {
+            if (RingInstruments == null || other.RingInstruments == null)
+            {
+                return RingInstruments == other.RingInstruments;
+            }
+
+            return RingSelected == other.RingSelected &&
+                RingSong == other.RingSong &&
+                RingInstruments.SequenceEqual(other.RingInstruments);
+        }
+
         public static ShownRow Label(string body, Color? bodyColor = null, bool wrapIfLong = false,
             float? baseHeight = null) =>
             new(key: null, kind: RowKind.Label, pick: RowPick.NONE)
@@ -396,6 +429,12 @@ namespace YARG.Menu.Overshell
         public bool IsReady { get; }
         public bool IsSatOut { get; }
 
+        public bool LooksLike(ShownHeader other) =>
+            Heading == other.Heading &&
+            Profile == other.Profile &&
+            IsReady == other.IsReady &&
+            IsSatOut == other.IsSatOut;
+
         public static ShownHeader Titled(string heading) => new(
             heading: heading,
             profile: null,
@@ -422,5 +461,10 @@ namespace YARG.Menu.Overshell
 
         public ShownHeader Header { get; }
         public IReadOnlyList<ShownRow> Rows { get; }
+
+        public bool LooksLike(ShownScreen other) =>
+            Header.LooksLike(other.Header) &&
+            Rows.Count == other.Rows.Count &&
+            Rows.Zip(other.Rows, (row, otherRow) => row.LooksLike(otherRow)).All(same => same);
     }
 }

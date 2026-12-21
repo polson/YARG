@@ -271,7 +271,7 @@ namespace YARG.Menu.Overshell
 
         private void AddProfileRow(Card card, List<ShownRow> rows, YargProfile profile)
         {
-            bool isAsking = card.PendingProfileTake == profile;
+            bool isAsking = _band.PendingTakeFor(card) == profile;
             var text = ProfileRowTextFor(card, profile, isAsking);
             rows.Add(ShownRow.Profile(
                 profile: profile,
@@ -610,7 +610,7 @@ namespace YARG.Menu.Overshell
                     continue;
                 }
 
-                bool available = _band.Rules.CanPlayChartEverySong(preference, _band.Songs);
+                bool available = _band.Rules.CanPlayChartEverySong(preference);
                 anyEnabled |= available;
                 var requestedChart = _game.VocalChartForPreference(preference);
                 rows.Add(ShownRow.TwoLine(

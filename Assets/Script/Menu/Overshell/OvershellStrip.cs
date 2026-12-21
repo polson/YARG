@@ -66,8 +66,7 @@ namespace YARG.Menu.Overshell
         {
             _game = new Game();
             _input = new StripInput();
-            var rules = new OptionRules(_game);
-            _band = new Band(_game, rules);
+            _band = new Band(_game);
             _metering = new MicMetering(_band, _game);
             _activity = new DeviceActivity(_band);
             var rows = new ScreenRows(_game, _band);
@@ -81,11 +80,12 @@ namespace YARG.Menu.Overshell
                 metering: _metering,
                 activity: _activity,
                 rows: rows,
+                actions: new CardActions(_band),
                 footerBackground: _footerBackground);
             _strip.JoinClicked += HandleJoinSlotClicked;
             _strip.SlideOutFinished += OnStripSlidOut;
             _metering.MicTaken += _band.SaveTakenMicrophone;
-            _metering.ListeningChanged += _band.RefreshMicrophoneListeners;
+            _metering.ListeningChanged += _band.RefreshMicrophones;
             _band.CardsChanged += OnBandCardsChanged;
             PlayerContainer.PlayerOrderChanged += _band.SyncSeatsToPlayerOrder;
         }
@@ -97,7 +97,7 @@ namespace YARG.Menu.Overshell
             ClearSongStart();
             _input.Remove();
             _metering.MicTaken -= _band.SaveTakenMicrophone;
-            _metering.ListeningChanged -= _band.RefreshMicrophoneListeners;
+            _metering.ListeningChanged -= _band.RefreshMicrophones;
             _band.CardsChanged -= OnBandCardsChanged;
             PlayerContainer.PlayerOrderChanged -= _band.SyncSeatsToPlayerOrder;
             _strip.JoinClicked -= HandleJoinSlotClicked;

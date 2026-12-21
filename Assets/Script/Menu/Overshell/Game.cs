@@ -40,7 +40,6 @@ namespace YARG.Menu.Overshell
         private const int AVATAR_THUMBNAIL_SIZE = 128;
         private const int AVATAR_SAMPLES_PER_AXIS = 4;
 
-        private int _ownPlayerChanges;
         private readonly Dictionary<GameMode, UnityEngine.Sprite> _modeIcons = new();
         private readonly Dictionary<YARGImage, Sprite> _avatarThumbnails = new();
         private readonly Dictionary<YargProfile, YARGImage> _avatarImages = new();
@@ -53,7 +52,6 @@ namespace YARG.Menu.Overshell
             vocalMonitoringLevel: SettingsManager.Settings.VocalMonitoring.Value);
         public bool DialogShowing => DialogManager.Instance != null && DialogManager.Instance.IsDialogShowing;
         public bool KeyboardPlayerConnected => PlayerContainer.HasConnectedKeyboardProfile();
-        public bool SuppressingOwnPlayerChanges => _ownPlayerChanges > 0;
 
         public bool IsProfileTaken(YargProfile profile) => PlayerContainer.IsProfileTaken(profile);
 
@@ -380,8 +378,7 @@ namespace YARG.Menu.Overshell
         }
 
         public YargPlayer CreatePlayer(YargProfile profile, bool resolveDevices) =>
-            SuppressOwnPlayerChanges(() =>
-                PlayerContainer.CreatePlayerFromProfile(profile, resolveDevices, claimProfile: false));
+            PlayerContainer.CreatePlayerFromProfile(profile, resolveDevices, claimProfile: false);
 
         public YargPlayer CreateRehearsalPlayer() => CreatePlaceholderPlayer("Rehearsal");
 
@@ -389,7 +386,7 @@ namespace YARG.Menu.Overshell
             PlayerContainer.CreatePlaceholderPlayer(TransientProfile(name));
 
         public YargPlayer CreateGuestPlayer(string name) =>
-            SuppressOwnPlayerChanges(() => PlayerContainer.CreateGuestPlayer(TransientProfile(name)));
+            PlayerContainer.CreateGuestPlayer(TransientProfile(name));
 
         private static YargProfile TransientProfile(string name) =>
             new() { Name = name, GameMode = GameMode.FiveFretGuitar };
@@ -418,8 +415,7 @@ namespace YARG.Menu.Overshell
 
         public void DisposePlayer(YargPlayer player)
         {
-            bool disposed = SuppressOwnPlayerChanges(() => PlayerContainer.DisposePlayer(player));
-            if (!disposed)
+            if (!PlayerContainer.DisposePlayer(player))
             {
                 PlayerContainer.UntrackUnassignedProfile(player.Profile);
                 player.Dispose();
@@ -538,19 +534,6 @@ namespace YARG.Menu.Overshell
 
         public bool IsEnginePresetAllowed(GameMode mode, Guid enginePresetId) =>
             ProfileSettingsCatalog.IsEngineAllowed(mode, enginePresetId);
-
-        private T SuppressOwnPlayerChanges<T>(Func<T> action)
-        {
-            _ownPlayerChanges++;
-            try
-            {
-                return action();
-            }
-            finally
-            {
-                _ownPlayerChanges--;
-            }
-        }
     }
 
     /// <summary>

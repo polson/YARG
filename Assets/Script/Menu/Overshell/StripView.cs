@@ -39,6 +39,7 @@ namespace YARG.Menu.Overshell
         private MicMetering _metering;
         private DeviceActivity _activity;
         private ScreenRows _screenRows;
+        private CardActions _actions;
         private RowPools _pools;
         private RectTransform _footerBackground;
         private Canvas _canvas;
@@ -96,9 +97,10 @@ namespace YARG.Menu.Overshell
         }
 
         public void Bind(Band band, Game game, MicMetering metering, DeviceActivity activity,
-            ScreenRows rows, RectTransform footerBackground)
+            ScreenRows rows, CardActions actions, RectTransform footerBackground)
         {
             _band = band;
+            _actions = actions;
             _game = game;
             _footerBackground = footerBackground;
             _metering = metering;
@@ -131,8 +133,7 @@ namespace YARG.Menu.Overshell
             _hasRehearsedCardBuild = true;
             var card = _band.CreateRehearsalCard();
             var view = Instantiate(_cardPrefab, transform);
-            view.BindCard(card, _metering, _pools, _screenRows, _ringTemplate);
-            card.Refresh();
+            BindView(view, card);
             Canvas.ForceUpdateCanvases();
             view.DisposeView();
             view.gameObject.SetActive(false);
@@ -244,8 +245,6 @@ namespace YARG.Menu.Overshell
 
         private void OnCardsChanged() => UpdateSortingOrder();
 
-        private void OnCardChangedSorting(Card card, CardUpdate update) => UpdateSortingOrder();
-
         private void OnControlActivity(Card card) => CardViewOf(card)?.ControlPressed();
 
         private void OnControlHeld(Card card) => CardViewOf(card)?.SetControlHeld(isHeld: true);
@@ -292,17 +291,19 @@ namespace YARG.Menu.Overshell
                 frames[seatIndex].PlaceOn(root);
             }
 
-            view.BindCard(
-                card: card,
-                metering: _metering,
-                pools: _pools,
-                rows: _screenRows,
-                ringTemplate: _ringTemplate);
             _cardsByModel[card] = view;
-            card.Changed += OnCardChangedSorting;
-            card.Refresh();
+            BindView(view, card);
             return view;
         }
+
+        private void BindView(CardView view, Card card) => view.BindCard(
+            card: card,
+            band: _band,
+            actions: _actions,
+            metering: _metering,
+            pools: _pools,
+            rows: _screenRows,
+            ringTemplate: _ringTemplate);
 
         private void RemoveCardView(Card card)
         {
@@ -313,7 +314,6 @@ namespace YARG.Menu.Overshell
             }
 
             _cardsByModel.Remove(card);
-            card.Changed -= OnCardChangedSorting;
             view.DisposeView();
             view.transform.DOKill();
             _dismissingViews.Add(view);
