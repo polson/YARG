@@ -197,8 +197,7 @@ namespace YARG.Menu.Overshell
             }
 
             var profiles = _game.Profiles;
-            bool unassigned = _game.IsUnassignedProfile(card.Player.Profile);
-            var likelyProfile = unassigned ? _profileGuess.For(device) : card.Player.Profile;
+            var likelyProfile = card.IsJoining ? _profileGuess.For(device) : card.Player.Profile;
             var people = profiles
                 .Where(profile => !profile.IsBot)
                 .OrderBy(profile => profile.Name, StringComparer.CurrentCultureIgnoreCase);
@@ -223,25 +222,12 @@ namespace YARG.Menu.Overshell
                 _game.Text("Menu.DifficultySelect.Band.GuestProfile"),
                 isDefault: likelyProfile == null || _game.IsGuestProfile(likelyProfile)));
 
-            if (!card.IsJoining)
-            {
-                AddCancelRow(rows, RowPick.DONE);
-                return;
-            }
-
-            if (device != null)
+            if (card.IsJoining && device != null)
             {
                 AddIgnoreDeviceRow(rows);
             }
 
-            if (unassigned)
-            {
-                AddCancelRow(rows, RowPick.DROP_OUT);
-            }
-            else
-            {
-                AddDropOutRow(rows);
-            }
+            AddCancelRow(rows, card.IsJoining ? RowPick.DROP_OUT : RowPick.DONE);
         }
 
         private void AddIgnoreDeviceRow(List<ShownRow> rows)

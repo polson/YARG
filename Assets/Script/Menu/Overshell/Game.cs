@@ -365,8 +365,6 @@ namespace YARG.Menu.Overshell
 
         public bool IsGuestProfile(YargProfile profile) => PlayerContainer.IsGuestProfile(profile);
 
-        public bool IsUnassignedProfile(YargProfile profile) => PlayerContainer.IsUnassignedProfile(profile);
-
         public void SaveMicBindings() => BindingsContainer.SaveBindings();
 
         public int BorderColorIndexFor(Guid profileId) => ProfileBorderColors.GetChoice(profileId);

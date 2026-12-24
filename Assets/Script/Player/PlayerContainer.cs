@@ -177,9 +177,6 @@ namespace YARG.Player
         public static bool IsGuestProfile(YargProfile profile) =>
             profile != null && _guestProfiles.Contains(profile);
 
-        public static bool IsUnassignedProfile(YargProfile profile) =>
-            profile != null && _placeholderPlayers.Exists(player => player.Profile == profile);
-
         public static YargPlayer CreatePlayerFromProfile(YargProfile profile, bool resolveDevices,
             bool claimProfile = true)
         {

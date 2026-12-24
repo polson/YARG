@@ -1032,7 +1032,7 @@ namespace YARG.Menu.Overshell
 
         private Card StealProfile(Card picker, Card holder, YargProfile target)
         {
-            string placeholderName = Game.IsUnassignedProfile(picker.Player.Profile)
+            string placeholderName = picker.IsJoining
                 ? picker.Player.Profile.Name
                 : NextPlaceholderName();
             var pickerController = ControllerOf(picker);
