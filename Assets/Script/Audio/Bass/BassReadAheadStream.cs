@@ -32,6 +32,7 @@ namespace YARG.Audio.BASS
         public uint BufferMilliseconds;
         public uint OutputStream;
         public uint PositionSource;
+        public uint OutputChannels;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -78,10 +79,11 @@ namespace YARG.Audio.BASS
         public int StreamHandle { get; private set; }
 
         public static BassReadAheadStream? Create(int bassDeviceId, int sourceMixer, int positionSource, int sampleRate,
-            int channels, int minimumBlockFrames, int bufferMilliseconds, bool useIndependentClock = false,
+            int channels, int outputChannels, int minimumBlockFrames, int bufferMilliseconds, bool useIndependentClock = false,
             int outputStream = 0)
         {
             if (sourceMixer == 0 || positionSource == 0 || sampleRate <= 0 || channels <= 0 ||
+                outputChannels <= 0 ||
                 minimumBlockFrames <= 0 || bufferMilliseconds < 0)
             {
                 throw new ArgumentOutOfRangeException(nameof(sourceMixer));
@@ -105,6 +107,7 @@ namespace YARG.Audio.BASS
                     BufferMilliseconds = checked((uint) bufferMilliseconds),
                     OutputStream = unchecked((uint) outputStream),
                     PositionSource = unchecked((uint) positionSource),
+                    OutputChannels = checked((uint) outputChannels),
                 };
 
                 int result = YargAudioBindings.ReadAheadStreamCreate(in config, out var stream, out int streamHandle, out int bassError);
@@ -161,7 +164,8 @@ namespace YARG.Audio.BASS
             return YargAudioBindings.ReadAheadStreamSetSourceAttribute(this, channel, attribute, value) == 0;
         }
 
-        public bool TryGetPositionSnapshot(int endpointDelayFrames, out ReadAheadPositionSnapshot snapshot)
+        public bool TryGetPositionSnapshot(int endpointDelayFrames, int processingDelayFrames,
+            out ReadAheadPositionSnapshot snapshot)
         {
             ThrowIfDisposed();
             snapshot = new ReadAheadPositionSnapshot
@@ -169,7 +173,7 @@ namespace YARG.Audio.BASS
                 Size = (uint) Marshal.SizeOf<ReadAheadPositionSnapshot>(),
             };
             return YargAudioBindings.ReadAheadStreamGetPositionSnapshot(this, Math.Max(0, endpointDelayFrames),
-                ref snapshot) == 0;
+                Math.Max(0, processingDelayFrames), ref snapshot) == 0;
         }
 
         public ReadAheadStats GetStats()

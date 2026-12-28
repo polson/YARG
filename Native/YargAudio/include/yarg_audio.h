@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-#define YARG_AUDIO_ABI_VERSION 30u
+#define YARG_AUDIO_ABI_VERSION 31u
 
 typedef struct yarg_stretch_stream yarg_stretch_stream;
 
@@ -94,6 +94,7 @@ typedef struct yarg_read_ahead_config {
     uint32_t buffer_milliseconds;
     uint32_t output_stream;
     uint32_t position_source;
+    uint32_t output_channels;
 } yarg_read_ahead_config;
 
 typedef struct yarg_read_ahead_stats {
@@ -262,6 +263,7 @@ YARG_AUDIO_API int32_t YARG_AUDIO_CALL yarg_read_ahead_stream_set_source_attribu
     yarg_read_ahead_stream* stream, uint32_t channel, uint32_t attribute, float value);
 YARG_AUDIO_API int32_t YARG_AUDIO_CALL yarg_read_ahead_stream_get_position_snapshot(
     yarg_read_ahead_stream* stream, uint32_t endpoint_delay_frames,
+    uint32_t processing_delay_frames,
     yarg_read_ahead_position_snapshot* snapshot);
 YARG_AUDIO_API int32_t YARG_AUDIO_CALL yarg_read_ahead_stream_get_stats(
     yarg_read_ahead_stream* stream, yarg_read_ahead_stats* stats);

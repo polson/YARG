@@ -29,6 +29,7 @@ namespace YARG.Editor
                 return;
             }
 
+            _bassSong.SetLiveStems(_bassSong.Channels.Select(channel => channel.Stem).ToList());
             _audioSynchronizer = new AudioSynchronizer(_bassSong);
             _bassSong.SetReadAheadBuffer(_readAheadBufferMs);
             _bassSong.SetOutputLatency(_audioCalibrationMs / 1000.0);

@@ -11,6 +11,7 @@ namespace YARG.Audio.BASS
     public sealed class BassStemChannel : StemChannel
     {
         private readonly int                        _sourceHandle;
+        private readonly int                        _sourceStream;
         private          StreamHandle               _streamHandles;
         private          StreamHandle               _reverbHandles;
         private          IBassReverbDsp              _reverbDsp;
@@ -24,10 +25,11 @@ namespace YARG.Audio.BASS
             : base(manager, stem, clampStemVolume)
         {
             _sourceHandle = sourceStream;
+            _sourceStream = streamHandles.Stream;
             _streamHandles = streamHandles;
             _reverbHandles = reverbHandles;
 
-            _length = Bass.ChannelGetLength(_streamHandles.Stream);
+            _length = Bass.ChannelGetLength(_sourceStream);
             if (_length < 0)
             {
                 YargLogger.LogFormatError("Failed to get channel length in bytes: {0}!", Bass.LastError);
@@ -41,16 +43,64 @@ namespace YARG.Audio.BASS
             SetVolume_Internal(volume);
         }
 
+        internal void StopControllingSource()
+        {
+            lock (this)
+            {
+                Bass.ChannelSlideAttribute(_sourceStream, ChannelAttribute.Volume, 1, 0);
+                ReleaseStreams();
+            }
+        }
+
+        internal void AttachLiveStreams(LiveStemStreams streams)
+        {
+            lock (this)
+            {
+                _streamHandles = streams.Stream;
+                _reverbHandles = streams.Reverb;
+                SetVolume_Internal(_volume);
+                ApplyWhammyPitch();
+                if (_isReverbing)
+                {
+                    SetReverb_Internal(true);
+                }
+            }
+        }
+
+        internal void DetachLiveStreams()
+        {
+            lock (this)
+            {
+                if (_streamHandles != null && _streamHandles.Stream != _sourceStream)
+                {
+                    ReleaseStreams();
+                }
+            }
+        }
+
+        private void ReleaseStreams()
+        {
+            _reverbDsp?.Dispose();
+            _reverbDsp = null;
+            _streamHandles = null;
+            _reverbHandles = null;
+        }
+
         protected override void SetWhammyPitch_Internal(float percent)
         {
+            // Calculate shift
+            _pitchRatio = Mathf.Pow(2, -(GlobalAudioHandler.WhammyPitchShiftAmount * percent) / 12);
+            ApplyWhammyPitch();
+        }
+
+        private void ApplyWhammyPitch()
+        {
             // If we have pitch effect, pitch
-            if (_streamHandles.PitchShift == null)
+            if (_streamHandles?.PitchShift == null)
             {
                 return;
             }
 
-            // Calculate shift
-            _pitchRatio = Mathf.Pow(2, -(GlobalAudioHandler.WhammyPitchShiftAmount * percent) / 12);
             if (!_streamHandles.PitchShift.SetRatio(_pitchRatio))
             {
                 YargLogger.LogError("Failed to set pitch on stream!");
@@ -63,7 +113,7 @@ namespace YARG.Audio.BASS
 
         protected override float GetWhammyPitch_Internal()
         {
-            return _streamHandles.PitchShift == null ? 0f : _pitchRatio;
+            return _streamHandles?.PitchShift == null ? 0f : _pitchRatio;
         }
 
         protected override void SetPosition_Internal(double position)
@@ -73,7 +123,7 @@ namespace YARG.Audio.BASS
                 BassMix.SplitStreamReset(_sourceHandle);
             }
 
-            long bytes = Bass.ChannelSeconds2Bytes(_streamHandles.Stream, position);
+            long bytes = Bass.ChannelSeconds2Bytes(_sourceStream, position);
             if (bytes < 0)
             {
                 YargLogger.LogFormatError("Failed to get byte position at {0}!", position);
@@ -87,21 +137,25 @@ namespace YARG.Audio.BASS
             }
 
 
-            bool success = BassMix.ChannelSetPosition(_streamHandles.Stream, bytes, PositionFlags.Bytes | PositionFlags.MixerReset);
+            bool success = BassMix.ChannelSetPosition(_sourceStream, bytes, PositionFlags.Bytes | PositionFlags.MixerReset);
             if (!success)
             {
                 YargLogger.LogFormatError("Failed to seek to position {0} (bytes {1}, length {2}: {3}!", position, bytes, _length, Bass.LastError);
             }
 
             // Publish after the mixer seek so the next DSP callback cannot retain pre-seek tail.
-            _streamHandles.PitchShift?.RequestReset();
-            _reverbHandles.PitchShift?.RequestReset();
+            _streamHandles?.PitchShift?.RequestReset();
+            _reverbHandles?.PitchShift?.RequestReset();
             _reverbDsp?.RequestReset();
         }
 
         protected override void SetVolume_Internal(double volume)
         {
             _volume = volume;
+            if (_streamHandles == null)
+            {
+                return;
+            }
 
             // Using ChannelSlideAttribute with a duration of 0 here instead of ChannelSetAttribute
             // This will cancel any slides in progress that were started SetReverb_Internal
@@ -121,6 +175,11 @@ namespace YARG.Audio.BASS
         protected override void SetReverb_Internal(bool reverb)
         {
             _isReverbing = reverb;
+            if (_reverbHandles == null)
+            {
+                return;
+            }
+
             if (reverb)
             {
                 // Set reverb FX

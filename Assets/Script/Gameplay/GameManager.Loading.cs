@@ -598,19 +598,12 @@ namespace YARG.Gameplay
 
                     // Add (or increase total of) the stem state
                     var hasStem = false;
-                    foreach (var stem in player.Profile.CurrentInstrument.ToSongStems())
+                    foreach (var stem in GetOwnStems(player))
                     {
-                        var transformedStem = stem;
-                        if (stem == SongStem.Bass && !_stemStates.ContainsKey(SongStem.Bass))
-                        {
-                            transformedStem = SongStem.Rhythm;
-                        }
-                        if (transformedStem != _backgroundStem && _stemStates.TryGetValue(transformedStem, out var state))
-                        {
-                            hasStem = true;
-                            ++state.Total;
-                            ++state.Audible;
-                        }
+                        hasStem = true;
+                        var state = _stemStates[stem];
+                        ++state.Total;
+                        ++state.Audible;
                     }
 
                     if (!hasStem && _stemStates.TryGetValue(_backgroundStem, out var bgState))

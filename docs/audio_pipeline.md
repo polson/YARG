@@ -11,7 +11,8 @@ This document provides a high-level guide to how audio playback, low-latency ASI
 | **System Orchestration** | [`BassAudioManager`](../Assets/Script/Audio/Bass/BassAudioManager.cs) | High-level audio manager; handles device selection, initialization, and sample reloading. |
 | **Switchboard / Routing** | [`BassAudioRouter`](../Assets/Script/Audio/Bass/BassAudioRouter.cs) | Connects active songs and live mic monitors to the active output without disrupting gameplay. |
 | **Song State** | [`BassSong`](../Assets/Script/Audio/Bass/BassSong.cs) | Core song state (stem pipeline, speed/pitch tempo streams, volume fades, and positioning). |
-| **Device Connection** | [`BassSongConnection`](../Assets/Script/Audio/Bass/BassSongConnection.cs) | Output bridge connecting a song to an audio device (song mixer, read-ahead stream, volume mixer). |
+| **Device Connection** | [`BassSongConnection`](../Assets/Script/Audio/Bass/BassSongConnection.cs) | Output bridge connecting a song to an audio device (song mixer, read-ahead stream, stem output, volume mixer). |
+| **Live Stem Control** | [`BassStemLayout`](../Assets/Script/Audio/Bass/BassStemLayout.cs)<br>[`BassStemOutput`](../Assets/Script/Audio/Bass/BassStemOutput.cs) | Keeps each played stem separate through the buffer, then applies its volume, whammy, and reverb and mixes everything down. |
 | **Read-Ahead Buffering** | [`BassReadAheadStream`](../Assets/Script/Audio/Bass/BassReadAheadStream.cs)<br>[`Native/YargAudio`](../Native/YargAudio/README.md) | Native C++ worker and ring buffer that pre-decodes song stems to prevent audio underruns. |
 | **Outputs (Endpoints)** | [`BassOutput`](../Assets/Script/Audio/Bass/BassOutput.cs)<br>[`BassSharedOutput`](../Assets/Script/Audio/Bass/BassSharedOutput.cs)<br>[`BassAsioOutput`](../Assets/Script/Audio/Bass/Asio/BassAsioOutput.cs) | Base output class and its two endpoints: standard cross-platform playback (`Shared`) and low-latency [`BassAsioOutput`](../Assets/Script/Audio/Bass/Asio/BassAsioOutput.cs) (Windows only). |
 | **ASIO Driver Control** | [`BassAsioDriver`](../Assets/Script/Audio/Bass/Asio/BassAsioDriver.cs) | Wraps BASSASIO initialization, channel binding, hardware buffer querying, and driver notifications. |
@@ -27,15 +28,36 @@ This document provides a high-level guide to how audio playback, low-latency ASI
 Regardless of whether the player chooses **Shared** (standard OS audio on Windows, macOS, and Linux) or **ASIO** (Windows-only), the audio pipeline uses the exact same structure up until the final device output:
 
 ```text
-[Song Branch]  Song Stems -> Stem Pipeline -> Tempo Stream -> Read-Ahead Buffer -> Volume Mixer --+
-                                                                                                  |--> Final Mixer --> Audio Device
-[Live Branch]  Drum Hits, Menu SFX & Microphone Monitors -----------------------------------------+    (ASIO or Shared)
+[Song Branch]  Song Stems -> Stem Pipeline -> Tempo Stream -> Read-Ahead Buffer -> Stem Output -> Volume Mixer --+
+                                                                                                                 |--> Final Mixer --> Audio Device
+[Live Branch]  Drum Hits, Menu SFX & Microphone Monitors --------------------------------------------------------+    (ASIO or Shared)
 ```
 
 1. **Song Branches (Buffered & Independent)**: Each song owns its own independent pipeline branch (stem decoding, tempo stream, and native read-ahead buffer). Multiple songs can exist simultaneously—such as when previewing tracks in the music library—enabling smooth, glitch-free crossfading between songs.
 2. **Volume Mixer (Instant Whole-Song Control & Fades)**: Placed immediately *after* the read-ahead buffer for each song branch. Because the buffer holds pre-rendered audio, changing volume before the buffer would create a delayed reaction while waiting for queued audio to drain. Putting the Volume Mixer downstream ensures song volume changes, pause fades, and song-to-song crossfades take effect instantly across the **whole song**.
-3. **Live Branch (Unbuffered)**: Drum hits, menu navigation sounds, and singer voice monitoring bypass the read-ahead buffer entirely and connect straight to the final mixer for zero-latency feedback.
-4. **Final Mixer**: Combines all active song branches and unbuffered live sounds into a single master stream.
+3. **Stem Output (Instant Per-Stem Control)**: Also placed after the buffer, so muting on a miss, whammy, and Star Power reverb are heard almost immediately. See [Live Stems](#live-stems) below.
+4. **Live Branch (Unbuffered)**: Drum hits, menu navigation sounds, and singer voice monitoring bypass the read-ahead buffer entirely and connect straight to the final mixer for zero-latency feedback.
+5. **Final Mixer**: Combines all active song branches and unbuffered live sounds into a single master stream.
+
+### Live Stems
+
+A **live stem** is one a player in the song can mute or bend. `GameManager` picks them when a song loads and passes them to `BassSong.SetLiveStems`.
+
+```text
+Stem Pipeline:  shared lane | live stem lane | live stem lane | ...   (one stereo pair each)
+                       └────────────── one Tempo Stream ──────────────┘
+Song Mixer:     all lanes | direct mix (metronome, claps, guide tones)
+                       └───────────── one Read-Ahead Buffer ──────────┘
+Stem Output:    shared lane ────────────────────────────────┐
+                live stem lane ─> whammy ─> volume ─────────┼─> compressor ─> normalization ─┐
+                live stem lane ─> whammy ─> reverb ─────────┘                                ├─> Volume Mixer ─> limiter
+                direct mix ──────────────────────────────────────────────────────────────────┘
+```
+
+- **Staying in sync**: every lane goes through the same tempo stream and the same buffer as extra channels of one stream, so lanes cannot drift apart. Never give a stem a tempo stream of its own.
+- **Whammy delay**: the pitch shifter holds audio back for a moment. `BassStemOutput` delays every other lane and the direct mix by the same amount, and the song position accounts for it.
+- **Everything else** shares the first lane, where volume and reverb changes are applied before the buffer and are heard once the buffered audio has played. Whammy works only on live stems.
+- **Cost**: each live stem adds two channels to the tempo stream, plus its whammy and reverb in the audio callback while they are active.
 
 ---
 
@@ -50,7 +72,7 @@ A key architectural pattern in YARG is the separation between core song state an
 
 ### `BassSongConnection`
 - Represents the device-specific audio graph connecting a `BassSong` to a specific [`BassOutput`](../Assets/Script/Audio/Bass/BassOutput.cs).
-- Owns the intermediate BASS mixer handles, the native [`BassReadAheadStream`](../Assets/Script/Audio/Bass/BassReadAheadStream.cs) ring buffer, and the volume mixer attached to that output's sample rate and channel count.
+- Owns the intermediate BASS mixer handles, the native [`BassReadAheadStream`](../Assets/Script/Audio/Bass/BassReadAheadStream.cs) ring buffer, the stem output, and the volume mixer attached to that output's sample rate and channel count.
 - **Torn down and recreated** whenever the output changes.
 
 ### Connection Boundary:
@@ -62,7 +84,7 @@ BassSong (Kept alive across switches)
                                   [ Detached Here ]
                                          │
 BassSongConnection (Rebuilt for new device)
-  Song Mixer ──> Read-Ahead Buffer (C++) ──> Volume Mixer
+  Song Mixer ──> Read-Ahead Buffer (C++) ──> Stem Output ──> Volume Mixer
 ```
 
 ### How Device Switching Works:
@@ -93,7 +115,7 @@ To prevent audio dropouts in low-latency playback without introducing audible de
 
 ### Buffer Architecture
 - **Dedicated Background Worker** ([`RenderAheadMixer`](../Native/YargAudio/src/RenderAheadMixer.cpp)): Pre-decodes, resamples, and mixes song stems in 128-frame chunks ahead of time into a fast circular ring buffer ([`AudioRingBuffer`](../Native/YargAudio/src/AudioRingBuffer.cpp)). When the buffer reaches its target threshold, the worker sleeps until the buffer drops below a low-watermark level.
-- **Fast Lock-Free Callback** ([`ReadAheadStream`](../Native/YargAudio/src/ReadAheadStream.cpp)): When the audio driver callback fires, it does zero heavy stem decoding or mixing. It performs a fast memory copy directly from the ring buffer in microseconds, preventing dropouts. Missing frames during unexpected stalls are zero-filled to prevent pops or crashes.
+- **Fast Lock-Free Callback** ([`ReadAheadStream`](../Native/YargAudio/src/ReadAheadStream.cpp)): When the audio driver callback fires, it does zero stem decoding or time stretching. It performs a fast memory copy directly from the ring buffer in microseconds; the stem output then only mixes the lanes and runs active stem effects. Missing frames during unexpected stalls are zero-filled to prevent pops or crashes.
 - **Hardware Safety Floor**: Even if the playback buffer is set to 0 ms in the app, the native layer still maintains an internal cushion sized to at least double the driver's hardware callback buffer (configured in your ASIO/OS device settings). However, ultra-low driver cushions (e.g. 2–5 ms) can still underrun if OS thread scheduling or multi-stem decoding takes longer than that tiny window to wake up and produce the next chunk.
 - **Prefill on Start/Seek** ([`BassSongConnection.Play`](../Assets/Script/Audio/Bass/BassSongConnection.cs)): When playback begins or seeks, the output stream remains paused until the worker fills the ring buffer completely, guaranteeing glitch-free initial playback.
 
@@ -166,4 +188,4 @@ Device switching is orchestrated by [`BassAudioManager`](../Assets/Script/Audio/
 
 To ensure gameplay notes and input timing remain accurately synchronized with what the player hears:
 - **Heard Latency**: Calculated directly from the ASIO driver’s reported hardware buffer delay (`BassAsio.GetLatency()`) or the OS endpoint delay.
-- **Song Position**: Obtained by mapping the delayed mixer output through BASS position history and, for YargStretch, its output-to-input block history. The delay includes queued read-ahead frames and the remaining endpoint delay.
+- **Song Position**: Obtained by mapping the delayed mixer output through BASS position history and, for YargStretch, its output-to-input block history. The delay includes queued read-ahead frames, the whammy pitch shifter's delay when a stem can bend, and the remaining endpoint delay.
