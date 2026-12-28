@@ -580,12 +580,12 @@ void matchFindsDriveThroughEachCabinet() {
     }
 }
 
-void matchFallsBackWhenTheFadeMakesNoSense() {
+yarg_lead_amp_tone matchWithReversedNotes(float drive) {
     std::vector<float> stem, di;
     std::vector<std::uint32_t> frames;
     for (int note = 0; note < 8; ++note) {
         const auto played = pluck(196 * std::pow(2.0, note / 4.0), SAMPLE_RATE * 2 / 5);
-        auto heard = monoRender(played, 1.0f, {});
+        auto heard = monoRender(played, drive, {});
         std::reverse(heard.begin(), heard.end());
         di.insert(di.end(), played.begin(), played.end());
         stem.insert(stem.end(), heard.begin(), heard.end());
@@ -594,7 +594,16 @@ void matchFallsBackWhenTheFadeMakesNoSense() {
     auto fitted = LeadAmp::defaultTone();
     REQUIRE(yarg::audio::leadAmpMatch(SAMPLE_RATE, nullptr, 0, stem.data(), di.data(), frames.data(), frames.size(),
         &fitted) == YARG_AUDIO_OK);
-    REQUIRE(fitted.drive == 1.0f);
+    return fitted;
+}
+
+void matchFitsDriveToTheSpectrumWhenTheFadeMakesNoSense() {
+    const auto light = matchWithReversedNotes(0.5f);
+    const auto medium = matchWithReversedNotes(3.0f);
+    const auto heavy = matchWithReversedNotes(6.0f);
+    REQUIRE(light.drive_measured == 1u && medium.drive_measured == 1u && heavy.drive_measured == 1u);
+    REQUIRE(light.drive < medium.drive);
+    REQUIRE(medium.drive < heavy.drive);
 }
 
 void matchNeedsEnoughNotes() {
@@ -641,5 +650,5 @@ void runLeadAmpDspTests() {
     matchDoesNotBoostLowNotes();
     matchIgnoresALimiter();
     matchFindsDriveThroughEachCabinet();
-    matchFallsBackWhenTheFadeMakesNoSense();
+    matchFitsDriveToTheSpectrumWhenTheFadeMakesNoSense();
 }
