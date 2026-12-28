@@ -60,7 +60,7 @@ list in one direction and a selected `BassSoloPhrase` in the other.
 | [`BassSoloPreparation`](../Assets/Script/Audio/Bass/Stem/BassSoloPreparation.cs) | Does the musical analysis for one solo: measures each note's pitch, level and decay, matches the recorded tone and space, chooses the synth note ladder and the anchor notes the fret box follows, and returns a finished `BassSoloPhrase`. |
 | [`BassSoloPhrase`](../Assets/Script/Audio/Bass/Stem/BassSoloPhrase.cs) | The finished solo in a playable form: note ladder, amp tone, gain, and the logic that picks which clip sounds for a given fret, including chords and whammy bend targets. |
 | [`BassSoloScale`](../Assets/Script/Audio/Bass/Stem/BassSoloScale.cs) | Works out the solo's key. It picks the best minor or major pentatonic from the measured notes and adds up to two frequent outside notes as "colour". |
-| [`BassSoloFretBox`](../Assets/Script/Audio/Bass/Stem/BassSoloFretBox.cs) | Maps the five frets onto five nearby rungs of the solo's scale. It keeps a fret sounding the same note within a phrase, keeps adjacent frets distinct, shifts the box as the player moves up or down, and tries to align the root with the backing chord. |
+| [`BassSoloFretBox`](../Assets/Script/Audio/Bass/Stem/BassSoloFretBox.cs) | Maps the five frets onto five nearby rungs of the solo's scale. It keeps a fret sounding the same note within a phrase, keeps adjacent frets distinct, moves the box one rung when the player steps onto an edge fret (before that fret sounds, so a higher fret always sounds higher), returns it to the start when the solo is replayed, and tries to align the root with the backing chord. |
 | [`BassSoloPitch`](../Assets/Script/Audio/Bass/Stem/BassSoloPitch.cs) | The YIN pitch detector used to measure note pitches and bass roots. |
 | [`BassSynthGuitar`](../Assets/Script/Audio/Bass/Stem/BassSynthGuitar.cs) | Loads the sampled guitar library, builds a full chromatic note ladder from it, and produces the dry DI signal used when matching the recorded tone. Shared and cached per sample format. |
 | [`BassStemClip`](../Assets/Script/Audio/Bass/Stem/BassStemClip.cs) | One decoded slice of audio plus the analysis that makes it playable: onset position, clean end, attack end, decay rate, loop points, alternate takes, velocity layers and release samples. |
@@ -113,7 +113,9 @@ list in one direction and a selected `BassSoloPhrase` in the other.
 
 ### Leaving the solo
 
-`GuitarEngine` clears `FreestyleSoloTime` when no solo note remains. `FreestyleSolo.Update`
+`GuitarEngine` clears `FreestyleSoloTime` when no solo note remains, or as soon as the first note
+after the solo can be hit, even if the solo's last sustain is still ringing. That sustain keeps
+scoring. Extra strums are forgiven until that first note is hit or missed. `FreestyleSolo.Update`
 then stops all voices, restores the stem if it muted it, and zeroes the fret and whammy state. The
 engine hands control back to the player's held frets.
 
@@ -172,10 +174,10 @@ created, and `FiveFretGuitarPlayer` logs that stem replay is unavailable.
   does not light freestyle lanes and maps hits onto its pads instead.
 - **The pre-render is one-shot.** It runs once from the copied stem bytes. There is no second pass
   if the chart changes later.
-- **Changing difficulty does not rebuild the phrase library.** `FiveFretGuitarPlayer.ResetDifficulty`
-  replaces the engine chart and resets `FreestyleSolo`, but the phrases were requested from the
-  chart that was loaded when the player was initialised. A difficulty change can therefore leave
-  the audio looking for solos at the old chart's times.
+- **Phrases always come from the Expert chart.** The solos are prepared from Expert notes whatever
+  difficulty is played, so a difficulty change keeps using the same prepared phrases.
+- **Bots play the charted solo.** The modifier is ignored for bots, because nobody would be
+  improvising over the muted stem.
 - **The synth needs its samples.** `BassSynthGuitar` loads the `guitarSamples` folder and
   `BassCabinetSet` loads `guitarCabinet`. If the synth cannot load, preparation publishes no
   phrases and the feature quietly falls back to the recorded stem.

@@ -28,6 +28,7 @@ namespace YARG.Gameplay.Player
         private bool _stemMutedBySolo;
         private int _tapMask;
         private int _phraseMask;
+        private int _soundingMask;
         private bool _phraseFretless;
         private int _unpickedMask;
         private double _unpickedTime;
@@ -93,6 +94,7 @@ namespace YARG.Gameplay.Player
             _strumPending = false;
             _tapMask = 0;
             _phraseMask = 0;
+            _soundingMask = 0;
             _phraseFretless = false;
             _unpickedMask = 0;
             _lastHeldMask = 0;
@@ -128,8 +130,12 @@ namespace YARG.Gameplay.Player
 
             int playMask = heldMask != 0 ? heldMask : tappedMask;
             bool fretInput = fretsChanged || tappedMask != 0;
-            bool hammerOn = _phraseMask != 0 && fretInput && playMask != 0;
-            bool strumAbsorbed = strummed && !hammerOn && _hopoLeniency.IsActive
+            _soundingMask &= heldMask;
+            int topFret = HighestFret(playMask);
+            bool fretsMoved = _phraseMask != 0 && fretInput && playMask != 0;
+            bool topFretStruck = (topFret & (~_soundingMask | tappedMask)) != 0;
+            bool hammerOn = fretsMoved && topFretStruck;
+            bool strumAbsorbed = strummed && !fretsMoved && _hopoLeniency.IsActive
                 && !IsRepick(playMask, currentTime, songSpeed);
             if (strumAbsorbed)
             {
@@ -232,6 +238,7 @@ namespace YARG.Gameplay.Player
             }
 
             _phraseMask = playMask == 0 ? GuitarEngine.OPEN_MASK : playMask;
+            _soundingMask = strummed ? playMask : HighestFret(playMask);
             _phraseFretless = fretless;
             _unpickedMask = strummed ? 0 : playMask;
             _unpickedTime = currentTime;

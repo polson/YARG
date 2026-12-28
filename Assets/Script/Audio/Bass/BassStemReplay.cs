@@ -219,7 +219,7 @@ namespace YARG.Audio.BASS
             var state = GlobalVariables.State;
             bool replayRequests = (state.IsReplay || state.PlayingWithReplay) && state.ReplayFreestyleSolos;
             return replayRequests || PlayerContainer.Players.Any(player =>
-                !player.SittingOut && player.Profile.IsModifierActive(Modifier.FreestyleSolos));
+                !player.SittingOut && !player.Profile.IsBot && player.Profile.IsModifierActive(Modifier.FreestyleSolos));
         }
 
         public static byte[]? CopyStream(Stream original)

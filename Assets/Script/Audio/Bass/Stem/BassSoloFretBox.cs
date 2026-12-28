@@ -8,7 +8,8 @@ namespace YARG.Audio.BASS
     /// <summary>
     /// Maps the five frets onto the solo's note ladder for the current phrase, keeping repeated frets
     /// stable, adjacent frets apart and the box inside the solo's scale. The box starts where the
-    /// recorded solo begins and moves only when the player steps onto an edge fret.
+    /// recorded solo begins and moves only when the player steps onto an edge fret, before that fret
+    /// sounds, so a higher fret always sounds higher than the frets below it.
     /// </summary>
     internal sealed class BassSoloFretBox
     {
@@ -16,10 +17,12 @@ namespace YARG.Audio.BASS
 
         private static readonly int[] ROOT_OFFSETS = { 0, -1, 1 };
 
-        private const int EDGE_SHIFT_RUNGS = 2;
+        private const int EDGE_SHIFT_RUNGS = 1;
 
         private readonly BassSoloScale _scale;
         private readonly IReadOnlyList<(double SongSeconds, int Note, int Fret)> _windows;
+
+        private readonly int _firstBoxStart;
 
         private double _songSeconds;
         private int    _boxStart;
@@ -34,7 +37,8 @@ namespace YARG.Audio.BASS
             _windows = windows;
             if (scale.ScaleRungs.Count >= FRET_COUNT)
             {
-                _boxStart = PlaceBox(startSeconds, backingChords);
+                _firstBoxStart = PlaceBox(startSeconds, backingChords);
+                _boxStart = _firstBoxStart;
             }
         }
 
@@ -44,7 +48,25 @@ namespace YARG.Audio.BASS
 
         public void SetPosition(double songSeconds)
         {
+            if (songSeconds < _songSeconds)
+            {
+                ReturnToStart();
+            }
+
             _songSeconds = songSeconds;
+        }
+
+        private void ReturnToStart()
+        {
+            _boxStart = Math.Min(_firstBoxStart, NormalLastStart);
+            _lastFret = -1;
+            _fretBeforeLast = -1;
+        }
+
+        public BassStemClip StepTo(int fret)
+        {
+            FollowFret(fret);
+            return RungClip(fret);
         }
 
         public BassStemClip RungClip(int fret)
@@ -60,13 +82,8 @@ namespace YARG.Audio.BASS
 
         private int NormalLastStart => _soloFretsUsed ? Math.Max(0, LastStart - FRET_COUNT) : LastStart;
 
-        public void NoteTaken(int fret, BassStemClip clip)
+        public void LogTaken(int fret, BassStemClip clip)
         {
-            if (fret < FRET_COUNT)
-            {
-                FollowFret(fret);
-            }
-
             var (windowNote, _) = WindowAt(_songSeconds);
             YargLogger.LogFormatDebug("[SoloFret] {0:0.00}s fret {1} note {2} window {3} box {4}",
                 _songSeconds, fret, clip.Note, windowNote, _boxStart);

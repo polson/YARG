@@ -84,7 +84,7 @@ namespace YARG.Audio.BASS
         private bool TryGetClip(int fretMask, out BassStemClip clip)
         {
             int fret = FretIndex(fretMask);
-            if (fret < 0 || _ladder.Count == 0)
+            if (fret < 0 || IsEmpty)
             {
                 clip = null!;
                 return false;
@@ -97,13 +97,14 @@ namespace YARG.Audio.BASS
         private bool TryTakeClip(int fretMask, out BassStemClip clip)
         {
             int fret = FretIndex(fretMask);
-            if (!TryGetClip(fretMask, out clip))
+            if (fret < 0 || IsEmpty)
             {
+                clip = null!;
                 return false;
             }
 
-            clip = NextTake(clip);
-            _box.NoteTaken(fret, clip);
+            clip = NextTake(_box.StepTo(fret));
+            _box.LogTaken(fret, clip);
             return true;
         }
 

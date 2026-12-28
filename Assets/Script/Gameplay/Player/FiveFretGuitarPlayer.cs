@@ -187,7 +187,7 @@ namespace YARG.Gameplay.Player
             if (!Player.IsReplay)
             {
                 EngineParams = GetEnginePreset().Create(StarMultiplierThresholds, SoloBonusStarMultiplierThresholds, isBass,
-                    Player.Profile.IsModifierActive(Modifier.FreestyleSolos));
+                    !Player.Profile.IsBot && Player.Profile.IsModifierActive(Modifier.FreestyleSolos));
             }
             else
             {
