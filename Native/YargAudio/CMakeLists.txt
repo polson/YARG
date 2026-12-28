@@ -20,6 +20,9 @@ set(YARG_AUDIO_SOURCES
     src/dsp/LeadAmpDsp.cpp
     src/dsp/NoiseGateDsp.cpp
     src/dsp/OverdriveDsp.cpp
+    src/dsp/PeakLimiterDsp.cpp
+    src/dsp/PitchShiftDsp.cpp
+    src/dsp/PitchShifter.cpp
     src/dsp/SineSynthDsp.cpp
     src/dsp/SoloSpace.cpp
     src/one_shot/ScheduledSampleSource.cpp
@@ -100,6 +103,7 @@ if(YARG_AUDIO_BUILD_TESTS)
         tests/NoiseGateDspTests.cpp
         tests/OverdriveDspTests.cpp
         tests/LeadAmpDspTests.cpp
+        tests/PitchShifterTests.cpp
         tests/NoiseMorphTests.cpp
         tests/YargStretchTests.cpp
         tests/SineSynthDspTests.cpp
@@ -119,6 +123,9 @@ if(YARG_AUDIO_BUILD_TESTS)
         src/dsp/LeadAmpDsp.cpp
         src/dsp/NoiseGateDsp.cpp
         src/dsp/OverdriveDsp.cpp
+        src/dsp/PeakLimiterDsp.cpp
+        src/dsp/PitchShiftDsp.cpp
+        src/dsp/PitchShifter.cpp
         src/dsp/SineSynthDsp.cpp
         src/dsp/SoloSpace.cpp
         src/one_shot/ScheduledSampleSource.cpp

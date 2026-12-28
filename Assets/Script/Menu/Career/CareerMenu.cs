@@ -59,6 +59,19 @@ namespace YARG.Menu.Career
 
         private UniTaskCompletionSource<bool> _videoStopped;
 
+        protected override void Awake()
+        {
+            base.Awake();
+
+            PlayerContainer.PlayerAdded += OnPlayersChanged;
+            PlayerContainer.PlayerRemoved += OnPlayersChanged;
+        }
+
+        private void OnDestroy()
+        {
+            PlayerContainer.PlayerAdded -= OnPlayersChanged;
+            PlayerContainer.PlayerRemoved -= OnPlayersChanged;
+        }
 
         protected override void OnEnable()
         {
@@ -73,23 +86,20 @@ namespace YARG.Menu.Career
                 {
                     Initialize(_sessionCareer, LoadProgress(_sessionCareer));
                 }
-
-                SelectedIndex = _lastSelectedIndex;
-
-                return;
             }
-
-            if (_progressDirty)
+            else
             {
-                _progressDirty = false;
+                ReloadStaleProgress();
 
-                // A song was started from this list, so whatever it produced is now in the database.
-                ApplyProgress(LoadProgress(_career));
-                RequestViewListUpdate();
-                CheckUnlocks();
+                bool backgroundLoadWasInterrupted = _backgroundCts is null && _loadedBackground == null;
+                if (backgroundLoadWasInterrupted)
+                {
+                    StartBackgroundLoad(_career);
+                }
             }
 
             SelectedIndex = _lastSelectedIndex;
+            CheckUnlocks();
         }
 
         protected override void OnDisable()
@@ -156,28 +166,29 @@ namespace YARG.Menu.Career
 
             _evaluation ??= Evaluate(_career, _careerSaveId);
 
+            // Don't show bonus tier unless there are no more non-bonus tiers to unlock
+            // TODO: This doesn't actually do what it says in the case where there are multiple bonus tiers
+            //  after the last non-bonus tier
+            var lastTierIndex = _career.Tiers.Count - 1;
+            var nextLockedTier = _evaluation.Tiers.FirstOrDefault(tier =>
+                !tier.Unlocked && (!tier.IsBonus || tier.TierIndex == lastTierIndex));
+
             for (var tierIndex = 0; tierIndex < _career.Tiers.Count; tierIndex++)
             {
                 var tier = _career.Tiers[tierIndex];
                 var result = _evaluation.Tiers[tierIndex];
 
-                if (result.Unlocked)
+                if (!result.Unlocked)
                 {
-                    viewList.Add(new TierViewType(tier, result));
-                }
-                else
-                {
-                    // Don't show bonus tier unless there are no more non-bonus tiers to unlock
-                    // TODO: This doesn't actually do what it says in the case where there are multiple bonus tiers
-                    //  after the last non-bonus tier
-                    if (tier.IsBonus && tierIndex < _career.Tiers.Count - 1)
+                    if (result == nextLockedTier)
                     {
-                        continue;
+                        viewList.Add(new TierViewType(tier, result));
                     }
 
-                    viewList.Add(new TierViewType(tier, result));
-                    break;
+                    continue;
                 }
+
+                viewList.Add(new TierViewType(tier, result));
 
                 for (var songIndex = 0; songIndex < tier.Songs.Length; songIndex++)
                 {
@@ -193,6 +204,14 @@ namespace YARG.Menu.Career
 
         public void Initialize(CareerPreset career, CareerEvaluation evaluation)
         {
+            if (_sessionCareer is null || _sessionCareer.Id != career.Id)
+            {
+                // Row order is per-career (it depends on which tiers are unlocked), so the previous
+                // career's index would select an unrelated song. The remembered position only needs to
+                // survive within one career, to return to the song that was just played.
+                _lastSelectedIndex = 0;
+            }
+
             _career = career;
             _sessionCareer = career;
             ApplyProgress(evaluation);
@@ -204,7 +223,11 @@ namespace YARG.Menu.Career
 
             RequestViewListUpdate();
             StartBackgroundLoad(career);
-            CheckUnlocks();
+        }
+
+        private static bool HasActivePlayers()
+        {
+            return PlayerContainer.Players.Any(player => !player.SittingOut && !player.Profile.IsBot);
         }
 
         public static CareerEvaluation LoadProgress(CareerPreset career)
@@ -256,6 +279,30 @@ namespace YARG.Menu.Career
             _progressDirty = true;
         }
 
+        private void OnPlayersChanged(YargPlayer player)
+        {
+            _progressDirty = true;
+
+            if (isActiveAndEnabled)
+            {
+                ReloadStaleProgress();
+            }
+        }
+
+        private void ReloadStaleProgress()
+        {
+            // If everyone sat out, there's no save to load, so keep showing the current progress
+            // and reload it once someone is playing again.
+            if (_career is null || !_progressDirty || !HasActivePlayers())
+            {
+                return;
+            }
+
+            _progressDirty = false;
+            ApplyProgress(LoadProgress(_career));
+            RequestViewListUpdate();
+        }
+
         private void ResetCareer()
         {
             if (_career is null)
@@ -272,6 +319,7 @@ namespace YARG.Menu.Career
             ScoreContainer.Careers?.SoftDeleteSave(_careerSaveId);
 
             ApplyProgress(Evaluate(_career, 0));
+            _lastSelectedIndex = 0;
             SelectedIndex = 0;
             RequestViewListUpdate();
 
@@ -302,35 +350,47 @@ namespace YARG.Menu.Career
                 return;
             }
 
-            var names = fresh.Select(progress => TierName(progress.TierId)).ToList();
-            var tier = _career.Tiers.FirstOrDefault(t => t.Id == fresh.First().TierId);
+            var tiers = fresh.Select(progress => _career.Tiers.FirstOrDefault(t => t.Id == progress.TierId)).ToList();
 
             foreach (var progress in fresh)
             {
                 careers.MarkUnlockSeen(_careerSaveId, progress.TierId);
             }
 
-            _ = HandleUnlockDisplay(names, tier);
+            _ = HandleUnlockDisplay(tiers);
         }
 
-        private string TierName(Guid tierId)
+        private static string GetUnlockText(CareerTier tier)
         {
-            var tier = _career.Tiers.FirstOrDefault(t => t.Id == tierId);
-            return tier?.Name ?? Localize.Key("Menu.Career.UnknownTier");
+            if (!string.IsNullOrWhiteSpace(tier?.CustomUnlockText))
+            {
+                return tier.CustomUnlockText;
+            }
+
+            var tierName = tier?.Name ?? Localize.Key("Menu.Career.UnknownTier");
+            return Localize.KeyFormat("Menu.Career.UnlockMessage", tierName);
         }
 
-        private async UniTaskVoid HandleUnlockDisplay(List<string> names, CareerTier tier)
+        private async UniTaskVoid HandleUnlockDisplay(List<CareerTier> tiers)
+        {
+            foreach (var tier in tiers)
+            {
+                await ShowUnlockDisplay(tier);
+            }
+        }
+
+        private async UniTask ShowUnlockDisplay(CareerTier tier)
         {
             var folder = GetCareerContentFolder(_career);
-            var mediaFilename = tier.MediaFilename?.Name;
-            var text = tier?.CustomUnlockText ?? Localize.KeyFormat("Menu.Career.UnlockMessage", Localize.List(names));
+            var mediaFilename = tier?.MediaFilename?.Name;
+            var text = GetUnlockText(tier);
 
-            if (tier.CompletionBonus == CompletionBonusType.Image)
+            if (tier?.CompletionBonus == CompletionBonusType.Image)
             {
                 if (!string.IsNullOrEmpty(folder) && !string.IsNullOrEmpty(mediaFilename))
                 {
                     var path = Path.Combine(folder, mediaFilename);
-                    if (!string.IsNullOrEmpty(path) && File.Exists(path))
+                    if (File.Exists(path))
                     {
                         await DialogManager.Instance.ShowImageDialog(Localize.Key("Menu.Career.UnlockTitle"), text, path).WaitUntilClosed();
                         return;
@@ -338,7 +398,7 @@ namespace YARG.Menu.Career
                 }
             }
 
-            if (tier.CompletionBonus == CompletionBonusType.Video)
+            if (tier?.CompletionBonus == CompletionBonusType.Video)
             {
                 if (!string.IsNullOrEmpty(folder) && !string.IsNullOrEmpty(mediaFilename))
                 {
@@ -350,7 +410,7 @@ namespace YARG.Menu.Career
                 }
             }
 
-            DialogManager.Instance.ShowMessage(Localize.Key("Menu.Career.UnlockTitle"), text);
+            await DialogManager.Instance.ShowMessage(Localize.Key("Menu.Career.UnlockTitle"), text).WaitUntilClosed();
         }
 
         private void StartBackgroundLoad(CareerPreset career)
@@ -465,6 +525,7 @@ namespace YARG.Menu.Career
             if (_videoPlayer == null)
             {
                 _videoPlayer = gameObject.AddComponent<VideoPlayer>();
+                _videoPlayer.playOnAwake = false;
                 _videoPlayer.renderMode = VideoRenderMode.RenderTexture;
                 _videoPlayer.targetTexture = _videoTexture.texture as RenderTexture;
                 _videoPlayer.audioOutputMode = VideoAudioOutputMode.APIOnly;
@@ -481,8 +542,6 @@ namespace YARG.Menu.Career
             }
 
             _videoStopped = new UniTaskCompletionSource<bool>();
-
-            _videoPlayer.loopPointReached += (VideoPlayer vp) => _videoStopped.TrySetResult(true);
 
             SetVideoNavigation();
 

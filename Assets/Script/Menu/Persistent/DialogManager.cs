@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Cysharp.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -10,6 +10,7 @@ using YARG.Menu.Data;
 using YARG.Menu.Dialogs;
 using YARG.Player;
 using YARG.Menu.MusicLibrary;
+using YARG.Input.Bindings;
 
 namespace YARG.Menu.Persistent
 {
@@ -23,6 +24,8 @@ namespace YARG.Menu.Persistent
         private MessageDialog _messagePrefab;
         [SerializeField]
         private OneTimeMessageDialog _oneTimeMessagePrefab;
+        [SerializeField]
+        private FlashingLightsDialog _flashingLightsDialog;
         [SerializeField]
         private ListDialog _listPrefab;
         [SerializeField]
@@ -53,6 +56,8 @@ namespace YARG.Menu.Persistent
         private Dialog _currentDialog;
 
         public bool IsDialogShowing => _currentDialog != null;
+
+        public bool IsJoiningBlocked => IsDialogShowing && !_currentDialog.AllowsJoining;
 
         // <inheritdoc> doesn't respect type parameters correctly
 
@@ -88,6 +93,7 @@ namespace YARG.Menu.Persistent
             dialog.DontShowAgainAction = dontShowAgainAction;
 
             dialog.ClearButtons();
+            dialog.Initialize();
             dialog.AddDialogButton(
                 Localize.MakeKey(localizationKey, "Confirm"),
                 MenuData.Colors.ConfirmButton,
@@ -97,35 +103,23 @@ namespace YARG.Menu.Persistent
             return dialog;
         }
 
-        public FriendlyBindingDialog ShowFriendlyBindingDialog(YargProfile profile, GameMode gameMode)
+        public FlashingLightsDialog ShowFlashingLightsDialog()
         {
-            YargPlayer player = null;
-            var players = PlayerContainer.Players;
-            foreach (var p in players)
-            {
-                if (p.Profile.Id == profile.Id)
-                {
-                    player = p;
-                    break;
-                }
-            }
+            var dialog = ShowDialog(_flashingLightsDialog);
 
-            if (player == null)
-            {
-                ShowMessage("Error", "Player not found for this profile. Please report on Discord.");
-                return null;
-            }
+            dialog.Title.text = Localize.Key("Menu.Dialog.FlashingLights.Title");
+            dialog.Message.text = Localize.Key("Menu.Dialog.FlashingLights.Description");
 
-            if (player.Bindings.InputDevices.Count != 1)
-            {
-                ShowMessage("Not Supported",
-                    "Quick binding is currently only supported for profiles with exactly one input device.");
-                return null;
-            }
+            dialog.ClearButtons();
+            dialog.Initialize();
+            dialog.AddDialogButton("Menu.Dialog.FlashingLights.Confirm", MenuData.Colors.ConfirmButton, SubmitAndClearDialog);
 
-            var device = player.Bindings.InputDevices[0];
+            return dialog;
+        }
 
-            var prefab = gameMode switch
+        public FriendlyBindingDialog ShowFriendlyBindingDialog(ReusableBindingSet bindingSet, InputDevice controller, bool lefty)
+        {
+            var prefab = bindingSet.Mode switch
             {
                 GameMode.ProKeys        => _friendlyKeysBindingDialog,
                 GameMode.FourLaneDrums  => _friendlyDrumsBindingDialog,
@@ -141,7 +135,7 @@ namespace YARG.Menu.Persistent
             }
 
             var dialog = ShowDialog(prefab);
-            dialog.SetParameters((device, player, gameMode));
+            dialog.SetParameters((bindingSet, controller, lefty));
             dialog.Initialize();
             return dialog;
         }

@@ -77,7 +77,7 @@ namespace YARG.Gameplay.Player
                     var timeBetweenLyrics = StaticPhraseHelpers.GetTimeBetweenLyrics(newLeftmostPhrase, currentLeftmostPhrase);
 
                     // Factor in the shift duration here, so that we don't go from gap to phrase in the middle of a phrase-to-gap shift
-                    if (newLeftmostPhrase.Time > time + StaticLyricConstants.LARGE_GAP_THRESHOLD + StaticPhraseHelpers.STATIC_LYRIC_SHIFT_DURATION)
+                    if (newLeftmostPhrase.Lyrics[0].Time > time + StaticLyricConstants.LARGE_GAP_THRESHOLD + StaticPhraseHelpers.STATIC_LYRIC_SHIFT_DURATION)
                     {
                         _inGap = true;
 
@@ -106,10 +106,18 @@ namespace YARG.Gameplay.Player
                 }
             }
 
-            public void Reset()
+            public int SkipTo(double time)
             {
                 _leftmostPhraseIndex = 0;
                 _inGap = true;
+
+                while (_leftmostPhraseIndex < Phrases.Count - 1 &&
+                    Phrases[_leftmostPhraseIndex].Lyrics[^1].TimeEnd < time)
+                {
+                    _leftmostPhraseIndex++;
+                }
+
+                return _leftmostPhraseIndex;
             }
         }
 
@@ -153,10 +161,26 @@ namespace YARG.Gameplay.Player
                 }
             }
 
-            public void Reset()
+            public void SkipToNote(double time)
             {
                 _phraseIndex = 0;
                 _noteOrLyricIndex = 0;
+
+                while (CurrentPhraseInBounds && (!CurrentNoteInBounds || CurrentNote.TotalTimeEnd < time))
+                {
+                    NextNote();
+                }
+            }
+
+            public void SkipToLyric(double time)
+            {
+                _phraseIndex = 0;
+                _noteOrLyricIndex = 0;
+
+                while (CurrentPhraseInBounds && (!CurrentLyricInBounds || CurrentLyric.TimeEnd < time))
+                {
+                    NextLyric();
+                }
             }
 
             public void NextNote()

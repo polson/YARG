@@ -1,4 +1,4 @@
-using System.Collections.Generic;
+﻿using System.Collections.Generic;
 using PlasticBand.Haptics;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -88,6 +88,11 @@ namespace YARG.Gameplay.Player
 
         public int TotalNotes { get; protected set; }
 
+        public abstract int NotesPassed { get; }
+
+        protected bool IsStarPowerDisabledForPractice =>
+            GameManager.IsPractice && !SettingsManager.Settings.EnablePracticeSP.Value;
+
         public bool IsFc { get; protected set; }
 
         public int? LastHighScore { get; private set; }
@@ -145,13 +150,14 @@ namespace YARG.Gameplay.Player
 
         protected void Start()
         {
-            if (Player.Bindings is not null)
+            if (Player.DeviceInfo is not null)
             {
-                SantrollerHaptics = Player.Bindings.GetDevicesByType<ISantrollerHaptics>();
+                SantrollerHaptics = Player.DeviceInfo.GetDevicesByType<ISantrollerHaptics>();
             }
 
             if (!Player.IsReplay)
             {
+                Player.DeviceInfo?.ActivateGameplayBindings();
                 SubscribeToInputEvents();
             }
         }
@@ -241,7 +247,7 @@ namespace YARG.Gameplay.Player
         {
             IsFc = true;
 
-            _replayInputIndex = BaseEngine.ProcessUpToTime(time, ReplayInputs);
+            UpdateEngine(time);
 
             SetStemMuteState(false);
 
@@ -271,9 +277,14 @@ namespace YARG.Gameplay.Player
                 return;
             }
 
+            UpdateEngine(time);
+        }
+
+        public void UpdateEngine(double inputTime)
+        {
             // Apply input offset
             // Video offset is already accounted for
-            time += InputCalibration;
+            double time = inputTime + InputCalibration;
 
             if (Player.IsReplay && GameManager.ReplayInfo != null)
             {
@@ -288,7 +299,10 @@ namespace YARG.Gameplay.Player
                     }
 
                     BaseEngine.QueueInput(ref input);
-                    OnInputQueued(input);
+                    if (!GameManager.IsSeekingReplay)
+                    {
+                        OnInputQueued(input);
+                    }
 
                     _replayInputIndex++;
                 }
@@ -297,20 +311,26 @@ namespace YARG.Gameplay.Player
             BaseEngine.Update(time);
         }
 
+        public void ResetEngineForReplaySeek()
+        {
+            BaseEngine.Reset();
+            _replayInputIndex = 0;
+        }
+
         private void SubscribeToInputEvents()
         {
-            Player.Bindings.SubscribeToGameplayInputs(Player.Profile.GameMode, OnGameInput);
+            Player.DeviceInfo.SubscribeToGameplayInputs(OnGameInput);
 
-            Player.Bindings.DeviceAdded += OnDeviceAdded;
-            Player.Bindings.DeviceRemoved += OnDeviceRemoved;
+            Player.DeviceInfo.ControllerAdded += OnDeviceAdded;
+            Player.DeviceInfo.ControllerRemoved += OnDeviceRemoved;
         }
 
         private void UnsubscribeFromInputEvents()
         {
-            Player.Bindings.UnsubscribeFromGameplayInputs(Player.Profile.GameMode, OnGameInput);
+            Player.DeviceInfo.UnsubscribeFromGameplayInputs(OnGameInput);
 
-            Player.Bindings.DeviceAdded -= OnDeviceAdded;
-            Player.Bindings.DeviceRemoved -= OnDeviceRemoved;
+            Player.DeviceInfo.ControllerAdded -= OnDeviceAdded;
+            Player.DeviceInfo.ControllerRemoved -= OnDeviceRemoved;
         }
 
         private void OnDeviceAdded(InputDevice device)
@@ -442,6 +462,22 @@ namespace YARG.Gameplay.Player
                 SetStarPowerFX(active);
             }
 
+            ChangeStarPowerStatus(active);
+        }
+
+        public void EndStarPowerEffects()
+        {
+            if (!BaseEngine.BaseStats.IsStarPowerActive)
+            {
+                return;
+            }
+
+            SetStarPowerFX(false);
+            ChangeStarPowerStatus(false);
+        }
+
+        private void ChangeStarPowerStatus(bool active)
+        {
             GameManager.ChangeStarPowerStatus(active);
 
             foreach (var haptics in SantrollerHaptics)

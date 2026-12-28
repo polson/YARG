@@ -287,7 +287,10 @@ namespace YARG.Playback
             _chartSongOffset = chartSongOffset;
             SongOffsetOverride = songOffsetOverride;
             SongOffset = -(_chartSongOffset + SongOffsetOverride);
-            InitializeSongTime(startTime + SongOffset, startDelay);
+
+            double audioStartTime = startTime + SongOffset;
+            double earliestStartTime = Math.Min(startTime, audioStartTime);
+            InitializeSongTime(earliestStartTime, startDelay);
             UpdateCalibration();
         }
 
@@ -425,6 +428,15 @@ namespace YARG.Playback
         public double GetInputTime(double inputSystemTime)
         {
             return _anchorInputTime + ((inputSystemTime - _anchorInputSystemTime) * SongSpeed);
+        }
+
+        /// <summary>
+        /// Converts a song time to the visual time paired with it: the two differ only by
+        /// calibration.
+        /// </summary>
+        public double GetVisualTime(double songTime)
+        {
+            return songTime + (VideoCalibration - AudioCalibration) * SongSpeed;
         }
 
         /// <summary>
@@ -704,8 +716,9 @@ namespace YARG.Playback
         {
             if (!PauseOverridden)
             {
+                bool wasPlaying = !Paused;
                 Pause();
-                _resumeAfterOverride = true;
+                _resumeAfterOverride = wasPlaying;
             }
 
             _pauseOverrides++;
@@ -748,7 +761,7 @@ namespace YARG.Playback
             var token = _rewindSource.Token;
 
             var targetRewindTime = SongTime - seconds;
-            var targetVisualTime = targetRewindTime + (VideoCalibration - AudioCalibration) * SongSpeed;
+            var targetVisualTime = GetVisualTime(targetRewindTime);
             var targetResumeTime = overrideTargetTime ?? SongTime;
 
             _rewindTween = DOTween.To(() => VisualTime, x => VisualTime = x, targetVisualTime, 0.5f);

@@ -39,6 +39,7 @@ namespace YARG.Audio.BASS
             _runtime = new BassRuntime();
             _sampleLoader = new BassSampleLoader(_router, FORMATS);
             _outputFactory = new BassOutputFactory(_router);
+            MaximumBufferLength = 5000;
 
             string startupDevice = SettingsManager.OutputDeviceAtStartup;
             bool result = SetOutputDeviceInternal(startupDevice);
@@ -62,7 +63,6 @@ namespace YARG.Audio.BASS
             var info = Bass.Info;
             UpdatePlaybackLatency();
             MinimumBufferLength = info.MinBufferLength + Bass.UpdatePeriod;
-            MaximumBufferLength = 5000;
 
             YargLogger.LogInfo("BASS Successfully Initialized");
             YargLogger.LogFormatInfo("BASS: {0} - BASS.FX: {1} - BASS.Mix: {2}", Bass.Version, BassFx.Version,
@@ -81,29 +81,6 @@ namespace YARG.Audio.BASS
         protected override OutputBufferInfo? GetOutputBufferInfo() => _output?.GetBufferInfo();
 
         protected override bool OpenOutputControlPanel() => _output?.OpenControlPanel() ?? false;
-
-        protected override void Update()
-        {
-            var underruns = _router.TakeReadAheadUnderruns();
-            if (underruns == 0)
-            {
-                return;
-            }
-
-            if (!SettingsManager.SettingContainer.IsInitialized ||
-                !SettingsManager.Settings.AutomaticPlaybackBuffer.Value)
-            {
-                return;
-            }
-
-            var setting = SettingsManager.Settings.PlaybackBufferLength;
-            if (setting.Value == setting.Max)
-            {
-                return;
-            }
-
-            setting.Value++;
-        }
 
         protected override AudioOutputMode GetOutputMode(string name) => _outputFactory.ModeFor(name);
 
@@ -163,6 +140,8 @@ namespace YARG.Audio.BASS
             _output == null ? new List<InputDeviceInfo>() : new List<InputDeviceInfo>(_output.GetInputs());
 
         protected override MicDevice? CreateInputDevice(InputDeviceInfo device) => _output?.CreateInput(device);
+
+        protected override bool CanCreateInputDeviceOffThread => _output is BassSharedOutput;
 
         protected override OutputChannel? CreateOutputChannel(int channelId) => BassOutputChannel.Create(channelId);
 

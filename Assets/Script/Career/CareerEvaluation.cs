@@ -15,6 +15,9 @@ namespace YARG.Career
             public int SongIndex;
             public bool Completed;
             public int BestStars;
+            // Set when the song can no longer improve unlock criteria for its tier
+            // (e.g. finished for CompletionCount, or 5+ stars for StarCount).
+            public bool CriteriaSatisfied;
         }
 
         public class TierResult
@@ -28,6 +31,8 @@ namespace YARG.Career
             public float Stars;
             // Sum of the tier's songs' best stars (used for StarCount unlocks)
             public int StarSum;
+            // Number of the tier's songs that have been completed (used for CompletionCount display)
+            public int CompletedSongs;
             public int RemainingToUnlock;
             public List<SongResult> Songs = new();
         }
@@ -53,7 +58,6 @@ namespace YARG.Career
                 }
             }
 
-            TierResult previousRegularTier = null;
             var completedCount = 0;
             var starSum = 0;
 
@@ -70,34 +74,34 @@ namespace YARG.Career
                 for (var songIndex = 0; songIndex < tier.Songs.Length; songIndex++)
                 {
                     var song = tier.Songs[songIndex];
+                    var completed = bestStarsBySong.ContainsKey(song.Id);
+                    var bestStars = bestStarsBySong.GetValueOrDefault(song.Id);
                     var songResult = new SongResult
                     {
                         CareerSongId = song.Id,
                         SongIndex = songIndex,
-                        Completed = bestStarsBySong.ContainsKey(song.Id),
-                        BestStars = bestStarsBySong.GetValueOrDefault(song.Id),
+                        Completed = completed,
+                        BestStars = bestStars,
+                        CriteriaSatisfied =
+                            tier.UnlockType == UnlockType.CompletionCount && completed ||
+                            tier.UnlockType == UnlockType.StarCount && bestStars >= 5,
                     };
 
                     result.Songs.Add(songResult);
-
-                    if (tier.UnlockType == UnlockType.CompletionCount && songResult.Completed
-                        || tier.UnlockType == UnlockType.StarCount && songResult.BestStars >= 5)
-                    {
-                        song.IsCompleted = true;
-                    }
                 }
 
                 result.Completed = result.Songs.Count > 0 && result.Songs.All(song => song.Completed);
                 result.StarSum = result.Songs.Sum(song => song.BestStars);
+                result.CompletedSongs = result.Songs.Count(song => song.Completed);
                 result.Stars = result.Songs.Count == 0 ? 0 : (float) result.StarSum / result.Songs.Count;
 
-                // The first tier is always unlocked. Otherwise, the previous *regular* tier must meet
-                // this tier's unlock criteria: bonus tiers are excluded from unlocking other tiers.
+                // The first tier is always unlocked. Otherwise, progress in the earlier *regular* tiers must
+                // meet this tier's unlock criteria: bonus tiers are excluded from unlocking other tiers.
                 if (tierIndex == 0)
                 {
                     result.Unlocked = true;
                 }
-                else if (previousRegularTier is not null)
+                else
                 {
                     switch (tier.UnlockType)
                     {
@@ -116,19 +120,11 @@ namespace YARG.Career
                         }
                     }
                 }
-                else
-                {
-                    // Only bonus tiers precede this one, and bonus tiers do not count towards
-                    // unlocks, so no progress can reach it. Left locked; the menu reports the full
-                    // criteria as still required. Content should not be authored this way.
-                    result.RemainingToUnlock = Math.Max(0, tier.UnlockCriteria);
-                }
 
                 if (!tier.IsBonus)
                 {
                     completedCount += result.Songs.Count(song => song.Completed);
                     starSum += result.StarSum;
-                    previousRegularTier = result;
                 }
 
                 evaluation.Tiers.Add(result);

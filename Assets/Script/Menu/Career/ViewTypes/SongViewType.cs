@@ -70,7 +70,7 @@ namespace YARG.Menu.Career
 
         private string AddStrikethrough(string text)
         {
-            if (_song.IsCompleted)
+            if (_result is { CriteriaSatisfied: true })
             {
                 return ZString.Format("<color=white><s>{0}</s></color>", text);
             }
@@ -79,7 +79,7 @@ namespace YARG.Menu.Career
         }
 
         /// <summary>
-        /// The artist/album line shown under every song, played or not (D11).
+        /// The artist line shown under every song, played or not.
         /// </summary>
         private string DetailLine()
         {
@@ -89,15 +89,7 @@ namespace YARG.Menu.Career
                 return _song.Description ?? string.Empty;
             }
 
-            var artist = _songEntry.Artist.ToString();
-            var album = _songEntry.Album.ToString();
-
-            return artist;
-
-            //
-            // return string.IsNullOrEmpty(album)
-            //     ? artist
-            //     : Localize.KeyFormat("Menu.Career.SongArtistAlbum", artist, album);
+            return _songEntry.Artist.ToString();
         }
 
         // Start the song in career mode: carry the career context through to gameplay so the score
@@ -110,8 +102,10 @@ namespace YARG.Menu.Career
                 return;
             }
 
-            GlobalVariables.State.CurrentSong = _songEntry;
-            GlobalVariables.State.CurrentCareer = new CareerContext
+            GlobalVariables.State.IsPractice = false;
+            GlobalVariables.State.CurrentReplay = null;
+            GlobalVariables.State.PlayingWithReplay = false;
+            GlobalVariables.State.SetPlaybackSong(_songEntry, new CareerContext
             {
                 CareerId = _careerId,
                 TierId = _tierId,
@@ -119,7 +113,7 @@ namespace YARG.Menu.Career
                 VenueHint = _tierVenueHint,
                 CareerSongId = _song.Id,
                 SongIndex = _songIndex,
-            };
+            });
 
             _onPlay?.Invoke();
 

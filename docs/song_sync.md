@@ -115,11 +115,11 @@ During this delay, the controller sees that the error remains uncorrected. On th
 
 YARG measures both ends of the rendered output pipeline in one native snapshot:
 
-1. **Decode Head:** `BASS_Mixer_ChannelGetPositionEx` with zero delay reports the source position represented by the newest decoded PCM.
-2. **Heard Position:** The same query with queued read-ahead frames plus remaining endpoint frames reports the source position reaching the listener.
-3. **Output Delay:** The snapshot returns the exact output-frame delay used by the heard-position query.
+1. **Decode Head:** After each rendered chunk, the read-ahead worker records `BASS_Mixer_ChannelGetPositionEx` for the tempo stream with zero delay, paired with the chunk's end frame. The newest record is the source position represented by the newest decoded PCM.
+2. **Heard Position:** The snapshot finds the output frame reaching the listener (consumed frames minus remaining endpoint frames) and interpolates between the two records around it. Each generation also records its starting position at frame 0, so a delay reaching back past the start reports that origin.
+3. **Output Delay:** The snapshot returns the frame delay between the decode head and the heard frame.
 
-The native snapshot holds the source lock and retries if callback consumption overlaps the query. Both positions and the frame delay therefore describe one queue state.
+Only the worker queries the source, so a position read never waits for a chunk that is still rendering. The snapshot retries if callback consumption overlaps the read. Both positions and the frame delay therefore describe one queue state.
 
 The synchronizer converts the decode head into a delay-free **Control Position**:
 
@@ -166,13 +166,13 @@ During normal gameplay, small speed adjustments are continuously computed by the
 This section outlines how the system uses measured BASS stream positions to handle each playback transition.
 
 All positioning operations (starting, resuming, and seeking) delegate to the internal `SetPosition_Internal` method in [BassSong.cs](../Assets/Script/Audio/Bass/BassSong.cs). Requested speed changes outside active Practice Mode may also rebuild playback through this path. Practice Mode D-Pad speed changes do not; they update the active tempo stream in place. `SetPosition_Internal` calculates a target audio-channel position by pre-compensating for the total latency delay:
-`PreparedPosition = TargetPosition + (PlaybackStartOffset * SongSpeed)`
+`PreparedPosition = TargetPosition + (HeardStartDelay * SongSpeed) + AlignmentDelay`
 Where:
 - `TargetPosition` (passed as `position` to the method) is the desired audio playback time (relative to the audio file).
-- `PlaybackStartOffset` is the full preparation advance: `OutputLatency` + `PlaybackStartDelay` + `AlignmentDelay`.
+- `HeardStartDelay` is the real-time advance: `OutputLatency` + `PlaybackStartDelay`.
 - `OutputLatency` is the calibrated target offset (including device hardware latency when automatic hardware-latency compensation is enabled).
 - `PlaybackStartDelay` is the output-specific transport delay before prepared audio reaches the endpoint.
-- `AlignmentDelay` is the processing delay introduced by DSP effects (like pitch shift/whammy) on the audio stems.
+- `AlignmentDelay` is the processing delay introduced by DSP effects (like the whammy pitch shifter) on the audio stems. It is applied before the tempo stream, so it is already in song seconds and is not scaled by `SongSpeed`.
 - `SongSpeed` (represented by `_songSpeed`) is the current playback speed rate.
 
 Depending on whether the resulting `PreparedPosition` is positive or negative, the system handles synchronization using one of two mathematical branches:
@@ -182,7 +182,7 @@ Depending on whether the resulting `PreparedPosition` is positive or negative, t
 ---
 
 ### Case A: Positive Prepared Position (`PreparedPosition` >= 0)
-This occurs when resuming or seeking in the middle of a song where the target position is far enough along that `TargetPosition` + (`PlaybackStartOffset` * `SongSpeed`) >= 0. In this case, latency is compensated for by seeking ahead in the audio streams.
+This occurs when resuming or seeking in the middle of a song where the target position is far enough along that `TargetPosition` + (`HeardStartDelay` * `SongSpeed`) + `AlignmentDelay` >= 0. In this case, latency is compensated for by seeking ahead in the audio streams.
 
 1. **Seek Forward:** We seek all underlying BASS audio streams forward in the audio file to:
    `SeekPosition = PreparedPosition`

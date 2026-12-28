@@ -15,6 +15,7 @@ namespace YARG.Song
     public class SongSearching
     {
         private SortAttribute _sort;
+        private bool _showPercentDecimals;
         private SongCategory[] _baseList;
         private List<SearchNode> searches = new();
 
@@ -27,8 +28,10 @@ namespace YARG.Song
         {
             var filters = GetFilters(value.Split(';'));
             int filterIndex = 0;
+            bool showPercentDecimals = sort == SortAttribute.Percentage &&
+                SettingsManager.Settings.ShowPercentDecimals.Value;
 
-            if (_baseList != null && _sort == sort)
+            if (_baseList != null && _sort == sort && _showPercentDecimals == showPercentDecimals)
             {
                 int removeIndex = 0;
                 while (filterIndex < filters.Count && filterIndex < searches.Count)
@@ -77,6 +80,7 @@ namespace YARG.Song
             {
                 searches.Clear();
                 _sort = sort;
+                _showPercentDecimals = showPercentDecimals;
                 _baseList = SongContainer.GetSortedCategory(sort);
             }
 
@@ -264,7 +268,7 @@ namespace YARG.Song
             static unsafe (string Argument, SearchMode Mode) ParseArgument(string arg)
             {
                 int beginOffset = arg.Length > 0 && arg[0] == ' ' ? 1 : 0;
-                if (arg.Length >= 2 && arg[beginOffset] == '\"' && arg[^1] == '\"')
+                if (arg.Length - beginOffset >= 2 && arg[beginOffset] == '\"' && arg[^1] == '\"')
                 {
                     beginOffset += arg[beginOffset + 1] <= 32 ? 2 : 1;
                     int endOffset = beginOffset < arg.Length - 2 && arg[^2] <= 32 ? 2 : 1;
@@ -535,9 +539,16 @@ namespace YARG.Song
                     MatchesIntensity(song[Instrument.Harmony].IsActive()
                         ? song[Instrument.Harmony].Intensity
                         : song[Instrument.Vocals].Intensity, filter))
-                : SongContainer.Instruments[filter.Attribute.ToInstrument()]
+                : GetIntensities(filter.Attribute.ToInstrument())
                     .Where(node => MatchesIntensity(node.Key, filter))
                     .SelectMany(node => node.Value);
+
+            static IEnumerable<KeyValuePair<int, List<SongEntry>>> GetIntensities(Instrument instrument)
+            {
+                return SongContainer.Instruments.TryGetValue(instrument, out var intensities)
+                    ? intensities
+                    : Enumerable.Empty<KeyValuePair<int, List<SongEntry>>>();
+            }
 
             static bool MatchesIntensity(int intensity, FilterNode filter)
             {
@@ -584,6 +595,7 @@ namespace YARG.Song
         }
 
         private const double RANK_THRESHOLD = 70;
+        private const double MAX_RANK = 100;
         private static bool IsAboveFuzzyThreshold(string songStr, string argument)
         {
             double threshold = RANK_THRESHOLD;
@@ -595,7 +607,7 @@ namespace YARG.Song
                 }
 
                 threshold *= (double) argument.Length / songStr.Length;
-                if (threshold > 1.0)
+                if (threshold > MAX_RANK)
                 {
                     return false;
                 }

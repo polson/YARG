@@ -7,6 +7,7 @@ using UnityEngine.AddressableAssets;
 using UnityEngine.UI;
 using YARG.Helpers.Extensions;
 using YARG.Core;
+using YARG.Core.Chart;
 using YARG.Core.Game;
 using YARG.Core.Input;
 using YARG.Core.Song;
@@ -30,6 +31,7 @@ namespace YARG.Menu.Filters
     [DefaultExecutionOrder(-10000)]
     public class FiltersMenu : MonoSingleton<FiltersMenu>
     {
+        public static event Action<bool> OpenStateChanged;
         private const float ResetAllFiltersHoldSeconds = 1f;
 
         private readonly struct FilterHelpBarState
@@ -155,18 +157,18 @@ namespace YARG.Menu.Filters
         private static IReadOnlyList<string> _cachedLengths;
         private static readonly Dictionary<(Instrument, GameMode?), IReadOnlyList<string>> _cachedIntensities = new();
 
-        private static int _cachedGenreSongCount = -1;
-        private static int _cachedSubgenreSongCount = -1;
-        private static int _cachedDecadeSongCount = -1;
-        private static int _cachedVocalPartsSongCount = -1;
-        private static int _cachedVocalistGenderSongCount = -1;
-        private static int _cachedSourceSongCount = -1;
+        private static int _cachedGenreRevision = -1;
+        private static int _cachedSubgenreRevision = -1;
+        private static int _cachedDecadeRevision = -1;
+        private static int _cachedVocalPartsRevision = -1;
+        private static int _cachedVocalistGenderRevision = -1;
+        private static int _cachedSourceRevision = -1;
         private static int _cachedPlaylistSignature = -1;
         private static int _cachedPlaylistCountsSignature = -1;
-        private static int _cachedCharterSongCount = -1;
-        private static int _cachedLengthSongCount = -1;
+        private static int _cachedCharterRevision = -1;
+        private static int _cachedLengthRevision = -1;
         private static SongLengthLabelMode? _cachedLengthLabelMode;
-        private static int _cachedIntensitySongCount = -1;
+        private static int _cachedIntensityRevision = -1;
 
 
         private static GameObject _settingsButtonPrefab;
@@ -298,6 +300,8 @@ namespace YARG.Menu.Filters
         private void OnEnable()
         {
             if (!_ready) return;
+
+            OpenStateChanged?.Invoke(true);
 
             _leftNavGroup.SelectionChanged += OnSelectionChanged;
                 _rightNavGroup.SelectionChanged += OnRightSelectionChanged;
@@ -542,6 +546,12 @@ namespace YARG.Menu.Filters
                 return Instrument.FiveFretGuitar;
 
             profile.EnsureValidInstrument();
+
+            if (profile.CurrentInstrument == Instrument.PartyVocals &&
+                PlayerContainer.GetPartyVocalsChartPreference() == PartyVocalsChartPreference.Solo)
+            {
+                return Instrument.Vocals;
+            }
 
             return profile.GameMode == GameMode.EliteDrums
                 ? Instrument.EliteDrums
@@ -904,9 +914,10 @@ namespace YARG.Menu.Filters
 
             if (_leftNavGroup == null || _leftNavGroup.Count == 0) return;
 
-            if (_lastLeftIndex != null)
+            if (_lastLeftIndex.HasValue)
             {
-                _leftNavGroup.SelectAt(_lastLeftIndex, SelectionOrigin.Navigation);
+                int index = Math.Min(_lastLeftIndex.Value, _leftNavGroup.Count - 1);
+                _leftNavGroup.SelectAt(index, SelectionOrigin.Navigation);
             }
             else
             {
@@ -1273,12 +1284,12 @@ namespace YARG.Menu.Filters
 
         private static IReadOnlyList<string> GetAllCached(
             ref IReadOnlyList<string> cache,
-            ref int cacheCount,
+            ref int cacheRevision,
             Func<IReadOnlyList<string>> build)
         {
-            if (cache != null && cacheCount == SongContainer.Count) return cache;
+            if (cache != null && cacheRevision == SongContainer.LibraryRevision) return cache;
 
-            cacheCount = SongContainer.Count;
+            cacheRevision = SongContainer.LibraryRevision;
             cache = build();
             return cache;
         }
@@ -1368,7 +1379,7 @@ namespace YARG.Menu.Filters
                 predicates.Add(entry => genres.Contains(entry.Genre.SearchStr));
 
             if (TryGetSelectedSet(_subgenreEnabled, GetAllSubgenresCached(), NormalizeFilterKey, out var subgenres))
-                predicates.Add(entry => subgenres.Contains(entry.Subgenre.SearchStr));
+                predicates.Add(entry => subgenres.Contains(MusicLibrary.SongSorting.GetSubgenreOrGenre(entry).SearchStr));
 
             if (TryGetSelectedSet(_decadeEnabled, GetAllDecadesCached(), NormalizeDecade, out var decades))
                 predicates.Add(entry =>
@@ -1546,7 +1557,7 @@ namespace YARG.Menu.Filters
 #region Genres
         private static IReadOnlyList<string> GetAllGenresCached()
         {
-            return GetAllCached(ref _cachedGenres, ref _cachedGenreSongCount, () =>
+            return GetAllCached(ref _cachedGenres, ref _cachedGenreRevision, () =>
                 SongContainer.Genres.Keys
                     .Select(k => k.ToString()) // SortString -> string
                     .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -1559,7 +1570,7 @@ namespace YARG.Menu.Filters
 #region Subgenres
         private static IReadOnlyList<string> GetAllSubgenresCached()
         {
-            return GetAllCached(ref _cachedSubgenres, ref _cachedSubgenreSongCount, () =>
+            return GetAllCached(ref _cachedSubgenres, ref _cachedSubgenreRevision, () =>
                 SongContainer.Subgenres.Keys
                     .Select(k => k.ToString()) // SortString -> string
                     .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -1572,7 +1583,7 @@ namespace YARG.Menu.Filters
         #region Decades
         private static IReadOnlyList<string> GetAllDecadesCached()
         {
-            return GetAllCached(ref _cachedDecades, ref _cachedDecadeSongCount, () =>
+            return GetAllCached(ref _cachedDecades, ref _cachedDecadeRevision, () =>
                 SongContainer.Songs
                     .Select(s => GetDecadeLabel(s.YearAsNumber))
                     .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -1612,7 +1623,7 @@ namespace YARG.Menu.Filters
 #region Vocal Parts
         private static IReadOnlyList<string> GetAllVocalPartsCached()
         {
-            return GetAllCached(ref _cachedVocalParts, ref _cachedVocalPartsSongCount, () =>
+            return GetAllCached(ref _cachedVocalParts, ref _cachedVocalPartsRevision, () =>
             {
                 var counts = new HashSet<int>();
                 foreach (var song in SongContainer.Songs)
@@ -1667,7 +1678,7 @@ namespace YARG.Menu.Filters
 #region Vocalist Gender
         private static IReadOnlyList<string> GetAllVocalistGendersCached()
         {
-            return GetAllCached(ref _cachedVocalistGenders, ref _cachedVocalistGenderSongCount, () =>
+            return GetAllCached(ref _cachedVocalistGenders, ref _cachedVocalistGenderRevision, () =>
             {
                 var counts = GetVocalistGenderCounts();
                 return VocalistGenderLabels
@@ -1722,7 +1733,7 @@ namespace YARG.Menu.Filters
 #region Source
         private static IReadOnlyList<string> GetAllSourcesCached()
         {
-            return GetAllCached(ref _cachedSources, ref _cachedSourceSongCount, () =>
+            return GetAllCached(ref _cachedSources, ref _cachedSourceRevision, () =>
                 SongContainer.Sources.Keys
                     .Select(k => SongSources.SourceToGameName(k.ToString()))
                     .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -1735,7 +1746,7 @@ namespace YARG.Menu.Filters
 #region Charter
         private static IReadOnlyList<string> GetAllChartersCached()
         {
-            return GetAllCached(ref _cachedCharters, ref _cachedCharterSongCount, () =>
+            return GetAllCached(ref _cachedCharters, ref _cachedCharterRevision, () =>
                 SongContainer.Charters.Keys
                     .Select(k => k.ToString()) // keep raw text (includes <color> tags)
                     .Where(s => !string.IsNullOrWhiteSpace(s))
@@ -1751,13 +1762,13 @@ namespace YARG.Menu.Filters
         {
             var labelMode = SettingsManager.Settings.SongLengthLabels.Value;
             if (_cachedLengths != null &&
-                _cachedLengthSongCount == SongContainer.Count &&
+                _cachedLengthRevision == SongContainer.LibraryRevision &&
                 _cachedLengthLabelMode == labelMode)
             {
                 return _cachedLengths;
             }
 
-            _cachedLengthSongCount = SongContainer.Count;
+            _cachedLengthRevision = SongContainer.LibraryRevision;
             _cachedLengthLabelMode = labelMode;
 
             var counts = GetLengthCounts();
@@ -1854,9 +1865,9 @@ namespace YARG.Menu.Filters
 #region Intensities
         private static IReadOnlyList<string> GetAllIntensitiesCached(Instrument instrument, GameMode? gameMode = null)
         {
-            if (_cachedIntensitySongCount != SongContainer.Count)
+            if (_cachedIntensityRevision != SongContainer.LibraryRevision)
             {
-                _cachedIntensitySongCount = SongContainer.Count;
+                _cachedIntensityRevision = SongContainer.LibraryRevision;
                 _cachedIntensities.Clear();
             }
 
@@ -1961,10 +1972,13 @@ namespace YARG.Menu.Filters
 
             if (instrument == Instrument.PartyVocals)
             {
-                // Free Harmony uses harmony first and falls back to lead vocals for solo-only songs.
-                instrument = entry[Instrument.Harmony].IsActive()
-                    ? Instrument.Harmony
-                    : Instrument.Vocals;
+                if (!VocalChartSelector.TryResolve(entry, VocalChartSelection.Harmonies, out var selection))
+                {
+                    intensity = default;
+                    return false;
+                }
+
+                instrument = selection.ToSourceInstrument();
             }
 
             if (!entry.HasInstrument(instrument))
@@ -2114,7 +2128,7 @@ namespace YARG.Menu.Filters
             unchecked
             {
                 int hash = 17;
-                hash = (hash * 31) + SongContainer.Count;
+                hash = (hash * 31) + SongContainer.LibraryRevision;
 
                 void MixString(string value)
                 {
@@ -2144,6 +2158,8 @@ namespace YARG.Menu.Filters
         private void OnDisable()
         {
             if (!_ready) return;
+
+            OpenStateChanged?.Invoke(false);
 
             bool showRecommendationsChanged = _showRecommendationsOnOpen !=
                 SettingsManager.Settings.ShowRecommendedSongs.Value;

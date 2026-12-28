@@ -21,6 +21,7 @@ void runDattorroReverbDspTests();
 void runNoiseGateDspTests();
 void runOverdriveDspTests();
 void runLeadAmpDspTests();
+void runPitchShifterTests();
 void runNoiseMorphTests();
 void runYargStretchTests();
 void runSineSynthDspTests();

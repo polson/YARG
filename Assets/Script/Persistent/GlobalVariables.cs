@@ -89,7 +89,7 @@ namespace YARG
             int profileCount = PlayerContainer.LoadProfiles();
             YargLogger.LogFormatInfo("Loaded {0} profiles", profileCount);
 
-            int savedCount = PlayerContainer.SaveProfiles(false);
+            int savedCount = PlayerContainer.SaveProfiles();
             YargLogger.LogFormatInfo("Saved {0} profiles", savedCount);
 
             SettingsManager.LoadStartupSettings();
@@ -173,13 +173,21 @@ namespace YARG
 
         public void LoadScene(SceneIndex scene)
         {
-            Navigator.Instance.DisableMenuInputs = true;
-
-            // The setlist lives only as long as a menu scene: every load of the menu starts it empty.
+            // The setlist lives only as long as a menu scene: every load of the menu starts it empty,
+            // except LoadMenuForNextSetlistSong.
             if (scene == SceneIndex.Menu)
             {
                 Setlist.Reset();
             }
+
+            SwitchScene(scene);
+        }
+
+        public void LoadMenuForNextSetlistSong() => SwitchScene(SceneIndex.Menu);
+
+        private void SwitchScene(SceneIndex scene)
+        {
+            Navigator.Instance.DisableMenuInputs = true;
 
             // Unload the current scene and load in the new one, or just load in the new one
             if (CurrentScene != SceneIndex.Persistent)
@@ -202,7 +210,7 @@ namespace YARG
         {
 #if UNITY_EDITOR
             return LoadVersionFromGit();
-#elif YARG_TEST_BUILD || YARG_NIGHTLY_BUILD
+#elif YARG_DEV_BUILD || YARG_TEST_BUILD || YARG_NIGHTLY_BUILD
             var versionFile = Resources.Load<TextAsset>("version");
             if (versionFile != null)
             {
@@ -253,9 +261,10 @@ namespace YARG
         public static string GetReleaseType()
         {
             string kind = null;
-#if UNITY_EDITOR || YARG_TEST_BUILD
+#if UNITY_EDITOR || YARG_DEV_BUILD
             kind = "dev";
-#elif YARG_NIGHTLY_BUILD
+// For this particular use, testing and nightly are the same..may need to change on an ad-hoc basis in the future
+#elif YARG_TEST_BUILD || YARG_NIGHTLY_BUILD
             kind = "nightly";
 #else
             kind = "release";

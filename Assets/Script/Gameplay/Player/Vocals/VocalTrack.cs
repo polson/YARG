@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using TMPro;
 using UnityEngine;
 using UnityEngine.Assertions;
@@ -60,6 +61,7 @@ namespace YARG.Gameplay.Player
         private static readonly int _laneCount = Shader.PropertyToID("_LaneCount");
 
         public Color[] Colors { get; } = new Color[3];
+        internal Instrument SourceInstrument => _originalVocalsTrack.Instrument;
         private readonly PartColorAssignment[] _partColorAssignments = new PartColorAssignment[3];
         private MaterialPropertyBlock _trackMaterialProperties;
 
@@ -541,9 +543,14 @@ namespace YARG.Gameplay.Player
         /// </summary>
         public void AssignPartColor(YargPlayer player)
         {
-            bool isHarmony = _originalVocalsTrack.Instrument is Instrument.Harmony or Instrument.PartyVocals;
+            var session = player.VocalSession;
+            if (session.SourceInstrument != SourceInstrument)
+            {
+                return;
+            }
 
-            if (isHarmony && player.Profile.CurrentInstrument == Instrument.PartyVocals)
+            bool isHarmony = session.SourceInstrument == Instrument.Harmony;
+            if (session.EffectiveSelection == VocalChartSelection.Harmonies)
             {
                 bool changed = false;
                 for (int partIndex = 0; partIndex < Colors.Length; partIndex++)
@@ -559,7 +566,7 @@ namespace YARG.Gameplay.Player
                 return;
             }
 
-            int fixedPartIndex = isHarmony ? player.Profile.HarmonyIndex : 0;
+            int fixedPartIndex = session.EffectiveSelection.GetHarmonyPartIndex() ?? 0;
             if (TryAssignPartColor(player, fixedPartIndex, isHarmony, PartColorAssignment.FixedPart))
             {
                 RefreshTrackLaneColors();
@@ -761,7 +768,9 @@ namespace YARG.Gameplay.Player
             return Mathf.Clamp(trackPosition, TRACK_BOTTOM, _currentTrackTop);
         }
 
-        public void ResetPracticeSection()
+        public void ResetPracticeSection() => SkipTo(double.MinValue);
+
+        public void SkipTo(double time)
         {
             // Skip if no vocals
             if (!gameObject.activeSelf) return;
@@ -769,12 +778,12 @@ namespace YARG.Gameplay.Player
             // Reset indices
             for (int i = 0; i < _scrollingNoteTrackers.Length; i++)
             {
-                _phraseMarkerIndices[i] = 0;
-                _scrollingNoteTrackers[i]?.Reset();
-                _scrollingLyricTrackers[i]?.Reset();
-                _staticPhraseTrackers[i]?.Reset();
+                _phraseMarkerIndices[i] = GetFirstPhraseLineIndex(i, time);
+                _scrollingNoteTrackers[i]?.SkipToNote(time);
+                _scrollingLyricTrackers[i]?.SkipToLyric(time);
+                int leftmostStaticPhraseIndex = _staticPhraseTrackers[i]?.SkipTo(time) ?? 0;
                 _staticPhraseQueues[i]?.Clear();
-                _highestEnqueuedPhrasePairIndices[i] = -1;
+                _highestEnqueuedPhrasePairIndices[i] = leftmostStaticPhraseIndex - 1;
                 _rightEdges[i] = DEFAULT_STATIC_LYRICS_RIGHT_EDGE;
                 _noMoreStaticPhrases[i] = false;
                 _staticLyricHoldText[i].Reset();
@@ -797,6 +806,18 @@ namespace YARG.Gameplay.Player
             SetRange(_vocalsTrack.RangeShifts[0]);
         }
 
+        private int GetFirstPhraseLineIndex(int harmonyIndex, double time)
+        {
+            if (harmonyIndex >= _vocalsTrack.Parts.Count)
+            {
+                return 0;
+            }
+
+            var phrases = _vocalsTrack.Parts[harmonyIndex].NotePhrases;
+            int index = phrases.FindIndex(phrase => phrase.TimeEnd >= time);
+            return index >= 0 ? index : phrases.Count;
+        }
+
         public void SetPracticeSection(uint start, uint end)
         {
             // Skip if no vocals
@@ -806,6 +827,12 @@ namespace YARG.Gameplay.Player
             }
 
             _vocalsTrack = _originalVocalsTrack.CloneInTickRange(start, end);
+            if (_vocalsTrack.RangeShifts.Count == 0)
+            {
+                var originalRanges = _originalVocalsTrack.RangeShifts;
+                _vocalsTrack.RangeShifts.Add(originalRanges.LastOrDefault(r => r.Tick <= start) ?? originalRanges[0]);
+            }
+
             var parts = _vocalsTrack.Parts;
             for (int i = 0; i < parts.Count; i++)
             {

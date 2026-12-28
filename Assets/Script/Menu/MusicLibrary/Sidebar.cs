@@ -11,6 +11,7 @@ using YARG.Core.Input;
 using YARG.Core.Song;
 using YARG.Core.Utility;
 using YARG.Helpers.Extensions;
+using YARG.Helpers.UI;
 using YARG.Menu.Navigation;
 using YARG.Menu.Persistent;
 using YARG.Settings;
@@ -21,6 +22,8 @@ namespace YARG.Menu.MusicLibrary
 {
     public class Sidebar : MonoBehaviour
     {
+        private const RichTextTags WRAP_BREAKING_TAGS = RichTextTags.Subscript | RichTextTags.Superscript;
+
         [SerializeField]
         private Transform _difficultyRingsTopContainer;
         [SerializeField]
@@ -46,6 +49,8 @@ namespace YARG.Menu.MusicLibrary
         private RawImage _albumCoverSmall;
         [SerializeField]
         private Image _sourceBackground;
+        [SerializeField]
+        private Image _charterBackground;
         [SerializeField]
         private HelpBarButton _playButton;
 
@@ -153,6 +158,9 @@ namespace YARG.Menu.MusicLibrary
         {
             if (_musicLibraryMenu.ViewList.Count <= 0)
             {
+                _currentView = null;
+                CancelAlbumLoad();
+                ClearSidebar();
                 return;
             }
 
@@ -210,6 +218,7 @@ namespace YARG.Menu.MusicLibrary
             _album.text = string.Empty;
 
             _sourceBackground.enabled = false;
+            _charterBackground.enabled = false;
 
             _difficultiesDisplay.SetActive(false);
             _playButton.DisableButton();
@@ -280,6 +289,8 @@ namespace YARG.Menu.MusicLibrary
             {
                 _sourceBackground.enabled = true;
                 _sourceBackground.sprite = icon;
+                _charterBackground.enabled = true;
+                _charterBackground.sprite = icon;
             }
 
             _playButton.EnableButton();
@@ -315,7 +326,7 @@ namespace YARG.Menu.MusicLibrary
             }
 
             var measureText = RichTextUtils.StripRichTextTags(text);
-            var displayText = text;
+            var displayText = RichTextUtils.StripRichTextTags(text, WRAP_BREAKING_TAGS);
 
             SetLabelSettings(label, baseFontSize);
 
@@ -324,14 +335,46 @@ namespace YARG.Menu.MusicLibrary
 
             if (measureText.Length > maxCharsBeforeWrap && !displayText.Contains('\n'))
             {
-                var wrapIndex = displayText.LastIndexOf(' ', maxCharsBeforeWrap);
-                if (wrapIndex <= 0 || wrapIndex >= displayText.Length - 1)
-                    wrapIndex = maxCharsBeforeWrap;
+                var wrapIndex = GetWrapIndex(displayText, maxCharsBeforeWrap);
 
                 displayText = displayText[..wrapIndex].TrimEnd() + "\n" + displayText[wrapIndex..].TrimStart();
             }
 
             label.text = displayText;
+        }
+
+        private static int GetWrapIndex(string text, int maxVisibleChars)
+        {
+            int visibleCount = 0;
+            int lastSpaceIndex = -1;
+            int fallbackIndex = -1;
+
+            for (int i = 0; i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '<')
+                {
+                    int closeIndex = text.IndexOf('>', i);
+                    if (closeIndex != -1)
+                    {
+                        i = closeIndex;
+                        continue;
+                    }
+                }
+
+                if (fallbackIndex < 0 && visibleCount == maxVisibleChars)
+                    fallbackIndex = i;
+
+                if (c == ' ' && visibleCount <= maxVisibleChars)
+                    lastSpaceIndex = i;
+
+                visibleCount++;
+            }
+
+            if (lastSpaceIndex <= 0 || lastSpaceIndex >= text.Length - 1)
+                return fallbackIndex >= 0 ? fallbackIndex : maxVisibleChars;
+
+            return lastSpaceIndex;
         }
 
         private void SetWrappedGenreText(string genreText, string subgenreText)
@@ -379,8 +422,8 @@ namespace YARG.Menu.MusicLibrary
             }
             _genre.transform.SetAsFirstSibling();
             _subgenre.transform.SetAsLastSibling();
-            _genre.text = genreText.Trim() + (string.IsNullOrEmpty(subgenreText) ? string.Empty : ", ");
-            _subgenre.text = subgenreText is null ? string.Empty : subgenreText.Trim();
+            _genre.text = RichTextUtils.StripRichTextTags(genreText.Trim(), WRAP_BREAKING_TAGS) + (string.IsNullOrEmpty(subgenreText) ? string.Empty : ", ");
+            _subgenre.text = subgenreText is null ? string.Empty : RichTextUtils.StripRichTextTags(subgenreText.Trim(), WRAP_BREAKING_TAGS);
         }
 
         private static void SetLabelSettings(TextMeshProUGUI label, float baseFontSize)
@@ -392,6 +435,7 @@ namespace YARG.Menu.MusicLibrary
             label.fontSize = baseFontSize;
         }
 
+        // TODO: This kinda sucks - make it more extensible
         private void UpdateDifficulties(SongEntry entry)
         {
             // Make sure the display is visible
@@ -489,7 +533,16 @@ namespace YARG.Menu.MusicLibrary
             {
                 _difficultyRings[7].SetInfo("eliteDrums", Instrument.EliteDrums, entry[Instrument.EliteDrums]);
             }
-            _difficultyRings[8].SetInfo("realKeys", Instrument.ProKeys, entry[Instrument.ProKeys]);
+
+            if (entry.HasInstrument(Instrument.SixLaneKeys) && !entry.HasInstrument(Instrument.ProKeys))
+            {
+                _difficultyRings[8].SetInfo("keys6", Instrument.SixLaneKeys, entry[Instrument.SixLaneKeys]);
+            }
+            else
+            {
+                _difficultyRings[8].SetInfo("realKeys", Instrument.ProKeys, entry[Instrument.ProKeys]);
+            }
+
             _difficultyRings[9].SetInfo("band", Instrument.Band, entry[Instrument.Band]);
             return;
 

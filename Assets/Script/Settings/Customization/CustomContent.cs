@@ -162,9 +162,10 @@ namespace YARG.Settings.Customization
         {
             if (preset is T t)
             {
-                DeletePresetFile(t);
+                string oldPath = t.Path;
                 t.Name = name;
-                SavePresetFile(t);
+                string newPath = SavePresetFile(t);
+                DeleteReplacedFile(oldPath, newPath);
             }
             else
             {
@@ -267,9 +268,32 @@ namespace YARG.Settings.Customization
 
             var path = Path.Join(FullContentDirectory, GetFileNameForPreset(preset));
 
-            File.WriteAllText(path, text);
+            bool isSaved = AtomicDataFile.TryWrite(path, text, verify: tempPath => File.ReadAllText(tempPath) == text);
+            if (!isSaved)
+            {
+                throw new IOException($"Failed to save preset file '{path}'.");
+            }
+
+            PresetsTab.IgnorePathUpdate(path, text);
             preset.Path = path;
             return path;
+        }
+
+        private static void DeleteReplacedFile(string oldPath, string newPath)
+        {
+            if (!File.Exists(oldPath))
+            {
+                return;
+            }
+
+            bool isSameFile = File.ReadAllText(oldPath) == File.ReadAllText(newPath);
+            if (isSameFile)
+            {
+                return;
+            }
+
+            File.Delete(oldPath);
+            PresetsTab.IgnorePathUpdate(path: oldPath, contents: null);
         }
 
         private void DeletePresetFile(T preset)
@@ -283,7 +307,9 @@ namespace YARG.Settings.Customization
                     File.Delete(path);
 
                     // Prevent the preset from being removed in-game as well
-                    PresetsTab.IgnorePathUpdate(path);
+                    PresetsTab.IgnorePathUpdate(
+                        path: path,
+                        contents: null);
 
                     preset.Path = null;
 

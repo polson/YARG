@@ -12,6 +12,7 @@ int main() {
     runOverdriveDspTests();
     runLeadAmpDspTests();
     runSoloSpaceTests();
+    runPitchShifterTests();
     runNoiseMorphTests();
     runYargStretchTests();
     runSineSynthDspTests();
