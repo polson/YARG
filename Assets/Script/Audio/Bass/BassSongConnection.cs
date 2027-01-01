@@ -121,7 +121,8 @@ namespace YARG.Audio.BASS
                     output.ChannelCount, output.MinimumBlockFrames, bufferLengthMilliseconds,
                     useIndependentClock: output.UsesIndependentClock,
                     outputStream: output.UsesIndependentClock ? 0 : output.OutputMixerHandle);
-                volumeMixer = BassMixer.Create(output.SampleRate, output.ChannelCount, MIXER_FLAGS);
+                volumeMixer = BassMixer.Create(output.SampleRate, output.ChannelCount,
+                    MIXER_FLAGS | BassFlags.MixerPositionEx);
             }
 
             if (readAhead != null && volumeMixer != null)
