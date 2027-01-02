@@ -1,3 +1,4 @@
+using System;
 using ManagedBass;
 using ManagedBass.Mix;
 using UnityEngine;
@@ -20,12 +21,15 @@ namespace YARG.Audio.BASS
         private          bool   _isReverbing;
         private readonly long   _length;
 
-        internal BassStemChannel(AudioManager manager, SongStem stem, bool clampStemVolume, int sourceStream, in StreamHandle streamHandles, in StreamHandle reverbHandles)
+        internal BassStemChannel(AudioManager manager, SongStem stem, bool clampStemVolume, int sourceStream, in StreamHandle streamHandles, in StreamHandle reverbHandles, Func<double> normalizationGain)
             : base(manager, stem, clampStemVolume)
         {
             _sourceHandle = sourceStream;
             _streamHandles = streamHandles;
             _reverbHandles = reverbHandles;
+            Replay = BassStemReplay.IsFreestyleStem(stem)
+                ? new BassStemReplay(manager, streamHandles.Stream, normalizationGain)
+                : null;
 
             _length = Bass.ChannelGetLength(_streamHandles.Stream);
             if (_length < 0)
@@ -60,6 +64,8 @@ namespace YARG.Audio.BASS
                 YargLogger.LogError("Failed to set pitch on reverb!");
             }
         }
+
+        internal BassStemReplay Replay { get; }
 
         protected override float GetWhammyPitch_Internal()
         {
@@ -97,6 +103,7 @@ namespace YARG.Audio.BASS
             _streamHandles.PitchShift?.RequestReset();
             _reverbHandles.PitchShift?.RequestReset();
             _reverbDsp?.RequestReset();
+            Replay?.ResetAfterSeek();
         }
 
         protected override void SetVolume_Internal(double volume)
@@ -172,6 +179,7 @@ namespace YARG.Audio.BASS
 
         protected override void DisposeUnmanagedResources()
         {
+            Replay?.Dispose();
             _reverbDsp?.Dispose();
             _reverbDsp = null;
         }

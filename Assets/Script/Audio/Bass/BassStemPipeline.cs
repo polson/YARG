@@ -59,6 +59,7 @@ namespace YARG.Audio.BASS
         public int OutputHandle => _tempoStream.Handle;
         public double AlignmentDelay { get; private set; }
         internal double CommandDelay => _tempoStream.CommandDelay;
+        internal double NormalizationGain => _normalizer?.Gain ?? 1;
 
         public static BassStemPipeline? Create(int sampleRate, int channelCount, BassFlags flags,
             bool withWhammyFx, bool withCompressor = true, bool withNormalization = false, int processingThreads = 0)
