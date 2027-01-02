@@ -13,7 +13,7 @@ namespace YARG.Audio.BASS
     /// </summary>
     internal sealed class BassMixerSource : IDisposable
     {
-        private readonly BassMixer _mixer;
+        private BassMixer _mixer;
         private readonly List<StreamHandle> _splits = new();
 
         private bool _disposed;
@@ -33,6 +33,17 @@ namespace YARG.Audio.BASS
                 return null;
             }
 
+            var split = CreateSplitStream(Handle, indices, BassFlags.Decode | BassFlags.SplitPosition);
+            if (split != null)
+            {
+                _splits.Add(split);
+            }
+
+            return split;
+        }
+
+        internal static StreamHandle? CreateSplitStream(int sourceHandle, int[] indices, BassFlags flags)
+        {
             int[]? channelMap = null;
             if (indices.Length > 0)
             {
@@ -41,17 +52,14 @@ namespace YARG.Audio.BASS
                 channelMap[^1] = -1;
             }
 
-            const BassFlags FLAGS = BassFlags.Decode | BassFlags.SplitPosition;
-            int splitHandle = BassMix.CreateSplitStream(Handle, FLAGS, channelMap);
+            int splitHandle = BassMix.CreateSplitStream(sourceHandle, flags, channelMap);
             if (splitHandle == 0)
             {
                 YargLogger.LogFormatError("Failed to create split stream: {0}", Bass.LastError);
                 return null;
             }
 
-            var split = new StreamHandle(splitHandle);
-            _splits.Add(split);
-            return split;
+            return new StreamHandle(splitHandle);
         }
 
         public (StreamHandle Stream, StreamHandle Reverb)? CreateSplitPair(int[] indices)
@@ -84,6 +92,8 @@ namespace YARG.Audio.BASS
                 Dispose();
             }
         }
+
+        internal void MoveTo(BassMixer mixer) => _mixer = mixer;
 
         internal void SetDevice(int deviceId)
         {
@@ -137,12 +147,15 @@ namespace YARG.Audio.BASS
         public readonly int       Handle;
         public readonly float[,]? VolumeMatrix;
         public readonly double    DelaySeconds;
+        public readonly BassFlags Flags;
 
-        public BassMixerChannel(int handle, float[,]? volumeMatrix = null, double delaySeconds = 0)
+        public BassMixerChannel(int handle, float[,]? volumeMatrix = null, double delaySeconds = 0,
+            BassFlags flags = BassFlags.Default)
         {
             Handle = handle;
             VolumeMatrix = volumeMatrix;
             DelaySeconds = delaySeconds;
+            Flags = flags;
         }
     }
 }

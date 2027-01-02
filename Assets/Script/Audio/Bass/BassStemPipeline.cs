@@ -4,11 +4,9 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using ManagedBass;
-using YARG.Audio.BASS.Effects;
 using YARG.Core.Audio;
 using YARG.Core.Logging;
 using YARG.Core.Song;
-using YARG.Helpers;
 using YARG.Settings;
 
 namespace YARG.Audio.BASS
@@ -31,82 +29,93 @@ namespace YARG.Audio.BASS
     }
 
     /// <summary>
-    ///     Builds and manages the audio processing chain for a song's stems: decoding audio files,
-    ///     mixing stems, applying optional compression and loudness normalization, and hosting the tempo stream.
+    ///     Builds and manages the first half of a song's audio chain: decoding audio files, placing each stem on its
+    ///     lane, measuring loudness for normalization, and hosting the tempo stream that all lanes share.
     /// </summary>
     internal sealed class BassStemPipeline : IDisposable
     {
-        private readonly BassGainDsp?    _gainDsp;
-        private readonly BassMixer       _mixer;
+        private const int SAMPLE_RATE = 44100;
+
+        private readonly object          _gainWriterLock = new();
         private readonly BassNormalizer? _normalizer;
         private readonly List<StemData>  _stemDatas = new();
-        private readonly BassTempoStream _tempoStream;
-        private readonly bool            _whammyFxEnabled;
+        private          BassMixer       _mixer;
+        private          BassTempoStream _tempoStream;
+        private          Action<float>?  _gainWriter;
         private          bool            _disposed;
         private          bool            _normalizationEnabled;
 
-        private BassStemPipeline(BassMixer mixer, BassTempoStream tempoStream,
-            BassNormalizer? normalizer, BassGainDsp? gainDsp, bool whammyFxEnabled)
+        private BassStemPipeline(BassStemLayout layout, BassMixer mixer, BassTempoStream tempoStream,
+            bool withNormalization)
         {
+            Layout = layout;
             _mixer = mixer;
             _tempoStream = tempoStream;
-            _normalizer = normalizer;
-            _gainDsp = gainDsp;
-            _normalizationEnabled = normalizer != null;
-            _whammyFxEnabled = whammyFxEnabled;
+            _normalizer = withNormalization ? new BassNormalizer(WriteGain) : null;
+            _normalizationEnabled = withNormalization;
         }
 
+        public BassStemLayout Layout { get; private set; }
         public int OutputHandle => _tempoStream.Handle;
-        public double AlignmentDelay { get; private set; }
+        public float? NormalizationGain => _normalizer?.Gain;
         internal double CommandDelay => _tempoStream.CommandDelay;
 
-        public static BassStemPipeline? Create(int sampleRate, int channelCount, BassFlags flags,
-            bool withWhammyFx, bool withCompressor = true, bool withNormalization = false, int processingThreads = 0)
+        public static BassStemPipeline? Create(bool withNormalization)
         {
-            var mixer = BassMixer.Create(sampleRate, channelCount, flags, processingThreads);
+            var layout = new BassStemLayout(Array.Empty<SongStem>());
+            return TryCreateStreams(layout, out var mixer, out var tempoStream)
+                ? new BassStemPipeline(layout, mixer!, tempoStream!, withNormalization)
+                : null;
+        }
+
+        private static bool TryCreateStreams(BassStemLayout layout, out BassMixer? mixer,
+            out BassTempoStream? tempoStream)
+        {
+            tempoStream = null;
+            mixer = BassMixer.Create(SAMPLE_RATE, layout.ChannelCount, BassFlags.Float | BassFlags.Decode);
             if (mixer == null)
             {
-                return null;
+                return false;
             }
 
-            if (withCompressor && BassHelpers.AddCompressorToChannel(mixer.Handle) == 0)
-            {
-                YargLogger.LogError("Failed to set up compressor for mixer stream!");
-                mixer.Dispose();
-                return null;
-            }
-
-            BassTempoStream? tempoStream;
             try
             {
                 tempoStream = BassTempoStream.Create(mixer.Handle, SettingsManager.Settings.CurrentTempoEngine);
-                if (tempoStream == null)
-                {
-                    mixer.Dispose();
-                    return null;
-                }
-
-                tempoStream.Prime();
+                tempoStream?.Prime();
             }
             catch (BassX.BassOperationException exception)
             {
                 YargLogger.LogError(exception.Message);
-                mixer.Dispose();
-                return null;
+                tempoStream?.Dispose();
+                tempoStream = null;
             }
 
-            BassGainDsp? gainDsp = null;
-            BassNormalizer? normalizer = null;
-            if (withNormalization)
+            if (tempoStream != null)
             {
-                gainDsp = BassGainDsp.Attach(mixer.Handle, BassNormalizer.INITIAL_GAIN);
-                if (gainDsp != null)
-                {
-                    normalizer = new BassNormalizer(gain => gainDsp.SetGain(gain));
-                }
+                return true;
             }
 
-            return new BassStemPipeline(mixer, tempoStream, normalizer, gainDsp, withWhammyFx);
+            mixer.Dispose();
+            return false;
+        }
+
+        public bool SetLiveStems(IEnumerable<SongStem> stems)
+        {
+            var layout = new BassStemLayout(stems.Where(stem => _stemDatas.Any(data => data.Stem == stem)));
+            if (_disposed || !TryCreateStreams(layout, out var mixer, out var tempoStream))
+            {
+                return false;
+            }
+
+            _mixer.RemoveAllChannels();
+            _mixer.MoveSourcesTo(mixer!);
+            _tempoStream.Dispose();
+            _mixer.Dispose();
+            _mixer = mixer!;
+            _tempoStream = tempoStream!;
+            Layout = layout;
+            UpdateThreading();
+            return RealignChannels(0);
         }
 
         public bool AddStems(Stream stream, IEnumerable<StemMixer.StemInfo> stemInfos,
@@ -139,13 +148,10 @@ namespace YARG.Audio.BASS
             }
 
             _stemDatas.AddRange(newStems);
-            UpdateAlignmentDelay();
-
             if (!RealignChannels(0))
             {
                 _stemDatas.RemoveAll(data => data.Source == source);
                 source.Dispose();
-                UpdateAlignmentDelay();
                 RealignChannels(0);
                 return false;
             }
@@ -168,9 +174,13 @@ namespace YARG.Audio.BASS
 
             foreach (var data in _stemDatas)
             {
-                double delay = playbackDelay + AlignmentDelay - data.WhammyLatencySeconds;
-                channels.Add(new BassMixerChannel(data.StreamHandles.Stream, data.VolumeMatrix, delay));
-                channels.Add(new BassMixerChannel(data.ReverbHandles.Stream, data.VolumeMatrix, delay));
+                int sourceChannels = Bass.ChannelGetInfo(data.StreamHandles.Stream).Channels;
+                var matrix = Layout.BuildLaneMatrix(data.Stem, data.Panning, sourceChannels);
+                channels.Add(new BassMixerChannel(data.StreamHandles.Stream, matrix, playbackDelay));
+                if (!Layout.IsLive(data.Stem))
+                {
+                    channels.Add(new BassMixerChannel(data.ReverbHandles.Stream, matrix, playbackDelay));
+                }
             }
 
             bool added = _mixer.AddChannels(channels);
@@ -197,7 +207,6 @@ namespace YARG.Audio.BASS
 
             if (removed)
             {
-                UpdateAlignmentDelay();
                 UpdateThreading();
             }
 
@@ -208,6 +217,22 @@ namespace YARG.Audio.BASS
 
         public void SetAttributeWriter(Func<int, ChannelAttribute, float, bool>? writer) =>
             _tempoStream.SetAttributeWriter(writer);
+
+        public void SetGainWriter(Action<float>? writer)
+        {
+            lock (_gainWriterLock)
+            {
+                _gainWriter = writer;
+            }
+        }
+
+        private void WriteGain(float gain)
+        {
+            lock (_gainWriterLock)
+            {
+                _gainWriter?.Invoke(gain);
+            }
+        }
 
         public bool TryGetPositionSeconds(long positionBytes, out double seconds) =>
             _tempoStream.TryGetPositionSeconds(positionBytes, out seconds);
@@ -227,9 +252,9 @@ namespace YARG.Audio.BASS
 
         public void ApplyNormalizationGain()
         {
-            if (_normalizer != null && _gainDsp != null)
+            if (_normalizer != null)
             {
-                _gainDsp.SetGain(_normalizer.Gain);
+                WriteGain(_normalizer.Gain);
             }
         }
 
@@ -242,9 +267,7 @@ namespace YARG.Audio.BASS
 
             _disposed = true;
             _stemDatas.Clear();
-            AlignmentDelay = 0;
             _normalizer?.Dispose();
-            _gainDsp?.Dispose();
             _tempoStream.Dispose();
             _mixer.Dispose();
         }
@@ -267,12 +290,8 @@ namespace YARG.Audio.BASS
                 }
 
                 var (streamHandle, reverbHandle) = handles.Value;
-                double whammyLatencySeconds = _whammyFxEnabled && AudioHelpers.PitchBendAllowedStems.Contains(stem)
-                    ? AttachPitchShift(streamHandle, reverbHandle)
-                    : 0;
-
-                float[,]? volumeMatrix = BassHelpers.BuildVolumeMatrix(group, indices.Length);
-                stemDatas.Add(new StemData(stem, source, volumeMatrix, streamHandle, reverbHandle, whammyLatencySeconds));
+                float[,]? panning = BassHelpers.BuildVolumeMatrix(group, indices.Length);
+                stemDatas.Add(new StemData(stem, source, panning, streamHandle, reverbHandle));
             }
 
             if (stemDatas.Count > 0)
@@ -282,37 +301,6 @@ namespace YARG.Audio.BASS
 
             YargLogger.LogError("Failed to load any stems!");
             return false;
-        }
-
-        private static double AttachPitchShift(StreamHandle streamHandle, StreamHandle reverbHandle)
-        {
-            var streamShift = BassPitchShiftDsp.Attach(streamHandle.Stream);
-            var reverbShift = streamShift != null ? BassPitchShiftDsp.Attach(reverbHandle.Stream) : null;
-            if (streamShift == null || reverbShift == null)
-            {
-                YargLogger.LogError("Failed to set up whammy pitch shift. Whammy will not bend this stem.");
-                streamShift?.Dispose();
-                reverbShift?.Dispose();
-                return 0;
-            }
-
-            streamHandle.PitchShift = streamShift;
-            reverbHandle.PitchShift = reverbShift;
-            return streamShift.LatencySeconds;
-        }
-
-        private void UpdateAlignmentDelay()
-        {
-            double maxDelay = 0;
-            foreach (var data in _stemDatas)
-            {
-                if (data.WhammyLatencySeconds > maxDelay)
-                {
-                    maxDelay = data.WhammyLatencySeconds;
-                }
-            }
-
-            AlignmentDelay = maxDelay;
         }
 
         private void UpdateThreading()
@@ -329,20 +317,18 @@ namespace YARG.Audio.BASS
         {
             public readonly SongStem        Stem;
             public readonly BassMixerSource Source;
-            public readonly float[,]?       VolumeMatrix;
+            public readonly float[,]?       Panning;
             public readonly StreamHandle    StreamHandles;
             public readonly StreamHandle    ReverbHandles;
-            public readonly double          WhammyLatencySeconds;
 
-            public StemData(SongStem stem, BassMixerSource source, float[,]? volumeMatrix,
-                StreamHandle streamHandles, StreamHandle reverbHandles, double whammyLatencySeconds)
+            public StemData(SongStem stem, BassMixerSource source, float[,]? panning,
+                StreamHandle streamHandles, StreamHandle reverbHandles)
             {
                 Stem = stem;
                 Source = source;
-                VolumeMatrix = volumeMatrix;
+                Panning = panning;
                 StreamHandles = streamHandles;
                 ReverbHandles = reverbHandles;
-                WhammyLatencySeconds = whammyLatencySeconds;
             }
         }
     }

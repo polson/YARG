@@ -4,7 +4,10 @@ using DG.Tweening;
 using DG.Tweening.Core;
 using DG.Tweening.Plugins.Options;
 using UnityEngine;
+using YARG.Audio.BASS;
+using YARG.Core;
 using YARG.Core.Audio;
+using YARG.Player;
 using YARG.Settings;
 
 namespace YARG.Gameplay
@@ -111,6 +114,47 @@ namespace YARG.Gameplay
             }
 
             _backgroundStem = _stemStates.Count > 1 ? SongStem.Song : _stemStates.First().Key;
+            if (_mixer is BassSong song)
+            {
+                song.SetLiveStems(GetPlayerControlledStems());
+            }
+        }
+
+        private HashSet<SongStem> GetPlayerControlledStems()
+        {
+            bool backgroundReacts = SettingsManager.Settings.MuteOnMiss.Value == AudioFxMode.On
+                || SettingsManager.Settings.UseStarpowerFx.Value == AudioFxMode.On;
+
+            var controlledStems = new HashSet<SongStem>();
+            foreach (var player in YargPlayers)
+            {
+                if (player.SittingOut || player.Profile.GameMode is GameMode.Vocals or GameMode.PartyVocals)
+                {
+                    continue;
+                }
+
+                var ownStems = GetOwnStems(player).ToList();
+                controlledStems.UnionWith(ownStems);
+                if (ownStems.Count == 0 && backgroundReacts && _stemStates.ContainsKey(_backgroundStem))
+                {
+                    controlledStems.Add(_backgroundStem);
+                }
+            }
+
+            return controlledStems;
+        }
+
+        private IEnumerable<SongStem> GetOwnStems(YargPlayer player)
+        {
+            foreach (var stem in player.Profile.CurrentInstrument.ToSongStems())
+            {
+                bool usesRhythm = stem == SongStem.Bass && !_stemStates.ContainsKey(SongStem.Bass);
+                var ownStem = usesRhythm ? SongStem.Rhythm : stem;
+                if (ownStem != _backgroundStem && _stemStates.ContainsKey(ownStem))
+                {
+                    yield return ownStem;
+                }
+            }
         }
 
         public void ChangeStarPowerStatus(bool active)

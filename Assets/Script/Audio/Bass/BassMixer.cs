@@ -139,7 +139,9 @@ namespace YARG.Audio.BASS
                 foreach (var channel in channels)
                 {
                     long delayBytes = Bass.ChannelSeconds2Bytes(Handle, channel.DelaySeconds);
-                    var flags = channel.VolumeMatrix == null ? BassFlags.Default : BassFlags.MixerChanMatrix;
+                    var flags = channel.VolumeMatrix == null
+                        ? channel.Flags
+                        : channel.Flags | BassFlags.MixerChanMatrix;
 
                     BassX.Require(BassMix.MixerAddChannel(Handle, channel.Handle, flags, delayBytes, 0),
                         $"add channel {channel.Handle} to mixer {Handle}");
@@ -160,6 +162,17 @@ namespace YARG.Audio.BASS
                 RemoveChannels(addedHandles);
                 return false;
             }
+        }
+
+        public void MoveSourcesTo(BassMixer mixer)
+        {
+            foreach (var source in _sources)
+            {
+                source.MoveTo(mixer);
+                mixer._sources.Add(source);
+            }
+
+            _sources.Clear();
         }
 
         public void RemoveAllChannels()

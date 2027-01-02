@@ -34,9 +34,13 @@ namespace YARG.Audio.BASS
         private const float LIMITER_RELEASE_MILLISECONDS = 100f;
         private const int   LIMITER_PRIORITY             = int.MinValue;
 
+        private const BassFlags MIXER_FLAGS = BassFlags.Float | BassFlags.Decode | BassFlags.MixerNonStop;
+
         private readonly BassOutput          _output;
         private readonly BassReadAheadStream _readAhead;
         private readonly BassMixer           _songMixer;
+        private readonly BassMixer           _directMixer;
+        private readonly BassStemOutput      _stemOutput;
         private readonly BassMixer           _volumeMixer;
         private readonly BassPeakLimiterDsp? _peakLimiter;
         private readonly int                 _sampleRate;
@@ -50,15 +54,17 @@ namespace YARG.Audio.BASS
         private BassSourcePositionSnapshot _pausedPosition;
 
         private BassSongConnection(BassOutput output, int tempoStreamHandle, BassMixer songMixer,
-            BassMixer volumeMixer, BassPeakLimiterDsp? peakLimiter, BassReadAheadStream readAhead, int sampleRate,
-            int bufferLengthMilliseconds)
+            BassMixer directMixer, BassReadAheadStream readAhead, BassStemOutput stemOutput, BassMixer volumeMixer,
+            BassPeakLimiterDsp? peakLimiter, int bufferLengthMilliseconds)
         {
             _output = output;
+            _sampleRate = output.SampleRate;
             _readAhead = readAhead;
             _songMixer = songMixer;
+            _directMixer = directMixer;
+            _stemOutput = stemOutput;
             _volumeMixer = volumeMixer;
             _peakLimiter = peakLimiter;
-            _sampleRate = sampleRate;
             _bufferLengthMilliseconds = bufferLengthMilliseconds;
             TempoStreamHandle = tempoStreamHandle;
         }
@@ -74,7 +80,9 @@ namespace YARG.Audio.BASS
             }
         }
 
-        public double PlaybackStartDelay => _output.SongPlaybackStartDelay;
+        public BassOutput Output => _output;
+
+        public double PlaybackStartDelay => _output.SongPlaybackStartDelay + _stemOutput.DelaySeconds;
 
         public void Dispose()
         {
@@ -86,80 +94,70 @@ namespace YARG.Audio.BASS
             _disposed = true;
             SetSongOutputPaused(true);
             _output.DetachSong(_volumeMixer.Handle);
-            _readAhead.Dispose();
-            _volumeMixer.Dispose();
             _peakLimiter?.Dispose();
+            _stemOutput.Dispose();
+            _volumeMixer.Dispose();
+            _readAhead.Dispose();
 
             _songMixer.RemoveChannel(TempoStreamHandle);
             _songMixer.Dispose();
+            _directMixer.Dispose();
         }
 
-        public static BassSongConnection? Create(BassOutput output, int tempoStreamHandle, int bufferLengthMilliseconds,
-            double volume, OutputChannel? outputChannel, IReadOnlyCollection<BassOneShotChannel> oneShots,
-            IReadOnlyCollection<BassToneChannel> toneChannels)
+        public static BassSongConnection? Create(BassOutput output, BassStemPipeline stemPipeline,
+            int bufferLengthMilliseconds, double volume, OutputChannel? outputChannel,
+            IReadOnlyCollection<BassOneShotChannel> oneShots, IReadOnlyCollection<BassToneChannel> toneChannels)
         {
             output.Device.Use();
-            var songFlags = BassFlags.Float | BassFlags.Decode | BassFlags.MixerNonStop | BassFlags.MixerPositionEx;
-            var songMixer = BassMixer.Create(output.SampleRate, output.ChannelCount, songFlags);
-            if (songMixer == null)
+            var layout = stemPipeline.Layout;
+            var readAhead = default(BassReadAheadStream);
+            var stemOutput = default(BassStemOutput);
+            var volumeMixer = default(BassMixer);
+            if (TryCreateSongMixer(output, stemPipeline.OutputHandle, layout.ChannelCount, out var songMixer,
+                out var directMixer))
             {
+                readAhead = BassReadAheadStream.Create(output.Device.DeviceId, songMixer!.Handle,
+                    stemPipeline.OutputHandle, output.SampleRate, layout.ChannelCount + output.ChannelCount,
+                    output.ChannelCount, output.MinimumBlockFrames, bufferLengthMilliseconds,
+                    useIndependentClock: output.UsesIndependentClock,
+                    outputStream: output.UsesIndependentClock ? 0 : output.OutputMixerHandle);
+                volumeMixer = BassMixer.Create(output.SampleRate, output.ChannelCount,
+                    MIXER_FLAGS | BassFlags.MixerPositionEx);
+            }
+
+            if (readAhead != null && volumeMixer != null)
+            {
+                stemOutput = BassStemOutput.Create(volumeMixer, readAhead.StreamHandle, layout, output.ChannelCount,
+                    GlobalAudioHandler.UseWhammyFx, stemPipeline.NormalizationGain);
+            }
+
+            if (stemOutput == null || !output.AttachSong(volumeMixer!.Handle))
+            {
+                stemOutput?.Dispose();
+                volumeMixer?.Dispose();
+                readAhead?.Dispose();
+                songMixer?.Dispose();
+                directMixer?.Dispose();
                 return null;
             }
 
-            var tempoFlags = BassFlags.MixerChanNoRampin | BassFlags.MixerChanBuffer | BassFlags.MixerChanPause;
-            if (!songMixer.AddChannel(tempoStreamHandle, tempoFlags))
-            {
-                songMixer.Dispose();
-                return null;
-            }
-
-            var readAhead = BassReadAheadStream.Create(output.Device.DeviceId, songMixer.Handle, tempoStreamHandle,
-                output.SampleRate, output.ChannelCount, output.MinimumBlockFrames, bufferLengthMilliseconds,
-                useIndependentClock: output.UsesIndependentClock,
-                outputStream: output.UsesIndependentClock ? 0 : output.OutputMixerHandle);
-            if (readAhead == null)
-            {
-                songMixer.Dispose();
-                return null;
-            }
-
-            var volumeFlags = BassFlags.Float | BassFlags.Decode | BassFlags.MixerNonStop;
-            var volumeMixer = BassMixer.Create(output.SampleRate, output.ChannelCount, volumeFlags);
-            if (volumeMixer == null)
-            {
-                readAhead.Dispose();
-                songMixer.Dispose();
-                return null;
-            }
-
-            var readAheadFlags = BassFlags.MixerChanNoRampin | BassFlags.MixerChanPause;
-            if (!volumeMixer.AddChannel(readAhead.StreamHandle, readAheadFlags))
-            {
-                volumeMixer.Dispose();
-                readAhead.Dispose();
-                songMixer.Dispose();
-                return null;
-            }
-
-            if (!output.AttachSong(volumeMixer.Handle))
-            {
-                volumeMixer.Dispose();
-                readAhead.Dispose();
-                songMixer.Dispose();
-                return null;
-            }
-
-            var peakLimiter = BassPeakLimiterDsp.Attach(songMixer.Handle, LIMITER_CEILING,
+            var peakLimiter = BassPeakLimiterDsp.Attach(volumeMixer.Handle, LIMITER_CEILING,
                 LIMITER_RELEASE_MILLISECONDS, LIMITER_PRIORITY);
-            var connection = new BassSongConnection(output, tempoStreamHandle, songMixer, volumeMixer, peakLimiter,
-                readAhead, output.SampleRate, bufferLengthMilliseconds);
+            var connection = new BassSongConnection(output, stemPipeline.OutputHandle, songMixer!, directMixer!,
+                readAhead!, stemOutput, volumeMixer, peakLimiter, bufferLengthMilliseconds);
             connection.UpdateMixerLatency();
             connection.SetVolume(volume);
             connection.SetOutputChannel(outputChannel);
+            connection.AttachDirectChannels(oneShots, toneChannels);
+            return connection;
+        }
 
+        private void AttachDirectChannels(IReadOnlyCollection<BassOneShotChannel> oneShots,
+            IReadOnlyCollection<BassToneChannel> toneChannels)
+        {
             foreach (var oneShot in oneShots)
             {
-                connection.AttachOneShot(oneShot);
+                AttachOneShot(oneShot);
             }
 
             // A tone that fails to attach is left registered rather than failing the connection:
@@ -167,10 +165,30 @@ namespace YARG.Audio.BASS
             // BassSong retries it on the next seek. The attach logs its own reason.
             foreach (var toneChannel in toneChannels)
             {
-                _ = connection.AttachTone(toneChannel);
+                _ = AttachTone(toneChannel);
+            }
+        }
+
+        private static bool TryCreateSongMixer(BassOutput output, int tempoStreamHandle, int laneChannelCount,
+            out BassMixer? songMixer, out BassMixer? directMixer)
+        {
+            int channelCount = laneChannelCount + output.ChannelCount;
+            songMixer = BassMixer.Create(output.SampleRate, channelCount, MIXER_FLAGS | BassFlags.MixerPositionEx);
+            directMixer = BassMixer.Create(output.SampleRate, output.ChannelCount, MIXER_FLAGS);
+            if (songMixer == null || directMixer == null)
+            {
+                return false;
             }
 
-            return connection;
+            return songMixer.AddChannels(new[]
+            {
+                new BassMixerChannel(tempoStreamHandle,
+                    BassStemLayout.BuildPassThroughMatrix(channelCount, firstChannel: 0, laneChannelCount),
+                    flags: BassFlags.MixerChanNoRampin | BassFlags.MixerChanPause),
+                new BassMixerChannel(directMixer.Handle,
+                    BassStemLayout.BuildPassThroughMatrix(channelCount, laneChannelCount, output.ChannelCount),
+                    flags: BassFlags.MixerChanNoRampin),
+            });
         }
 
         public int Play()
@@ -227,6 +245,7 @@ namespace YARG.Audio.BASS
             }
 
             _mixerCanReset = FlushBuffer();
+            _stemOutput.Reset();
             _bufferNeedsPrefill = _mixerCanReset;
         }
 
@@ -237,7 +256,7 @@ namespace YARG.Audio.BASS
                 return;
             }
 
-            if (!_songMixer.SetPositionBytes(0))
+            if (!_songMixer.SetPositionBytes(0) || !_directMixer.SetPositionBytes(0))
             {
                 YargLogger.LogFormatError("Failed to reset song mixer position: {0}", Bass.LastError);
             }
@@ -260,12 +279,12 @@ namespace YARG.Audio.BASS
             }
         }
 
-        public int GetData(float[] buffer, int flags) => BassMix.ChannelGetData(TempoStreamHandle, buffer, flags);
+        public int GetData(float[] buffer, int flags) => BassMix.ChannelGetData(_stemOutput.MixHandle, buffer, flags);
 
         public int GetLevel(float[] level)
         {
             var flags = LevelRetrievalFlags.Mono | LevelRetrievalFlags.RMS;
-            return BassMix.ChannelGetLevel(TempoStreamHandle, level, 0.2f, flags) >= 0
+            return BassMix.ChannelGetLevel(_stemOutput.MixHandle, level, 0.2f, flags) >= 0
                 ? (int) Errors.OK
                 : (int) Bass.LastError;
         }
@@ -280,7 +299,8 @@ namespace YARG.Audio.BASS
                 return true;
             }
 
-            if (!_readAhead.TryGetPositionSnapshot(_output.EndpointDelayFrames, out var native))
+            int stemDelayFrames = (int) Math.Round(_stemOutput.DelaySeconds * _sampleRate);
+            if (!_readAhead.TryGetPositionSnapshot(_output.EndpointDelayFrames, stemDelayFrames, out var native))
             {
                 snapshot = default;
                 return false;
@@ -297,7 +317,8 @@ namespace YARG.Audio.BASS
         public double GetCommandDelay()
         {
             var stats = _readAhead.GetStats();
-            return (stats.QueuedFrames + _output.GetQueuedFrames()) / (double) _sampleRate;
+            return (stats.QueuedFrames + _output.GetQueuedFrames()) / (double) _sampleRate +
+                _stemOutput.DelaySeconds;
         }
 
         public void SetBufferLength(int lengthMilliseconds)
@@ -315,7 +336,6 @@ namespace YARG.Audio.BASS
             }
 
             _bufferLengthMilliseconds = bufferLength;
-            UpdateMixerLatency();
         }
 
         public void SetOutputChannel(OutputChannel? outputChannel)
@@ -323,27 +343,30 @@ namespace YARG.Audio.BASS
             var flags = outputChannel is BassOutputChannel bassOutputChannel
                 ? bassOutputChannel.Flags
                 : BassFlags.Default;
-            BassMix.ChannelFlags(TempoStreamHandle, flags, BassFlags.SpeakerFront);
+            BassMix.ChannelFlags(_stemOutput.MixHandle, flags, BassFlags.SpeakerFront);
         }
 
         public BassOneShotChannel CreateOneShot(int sampleStream, IReadOnlyList<double> scheduledPlays,
             Func<long, double> getPosition, Func<float> getSpeed, double outputLeadTime,
             OutputChannel? outputChannel = null) =>
-            new(_songMixer.Handle, TempoStreamHandle, sampleStream, scheduledPlays, getPosition, getSpeed, outputLeadTime,
+            new(_directMixer.Handle, TempoStreamHandle, sampleStream, scheduledPlays, getPosition, getSpeed, outputLeadTime,
                 !IsPlaying, outputChannel);
 
-        public void AttachOneShot(BassOneShotChannel oneShot) => oneShot.AttachOutput(_songMixer.Handle, !IsPlaying);
+        public void AttachOneShot(BassOneShotChannel oneShot) => oneShot.AttachOutput(_directMixer.Handle, !IsPlaying);
 
-        public bool AttachTone(BassToneChannel toneChannel) => toneChannel.AttachOutput(_songMixer.Handle);
+        public bool AttachTone(BassToneChannel toneChannel) => toneChannel.AttachOutput(_directMixer.Handle);
+
+        public bool TryGetLiveStem(SongStem stem, out LiveStemStreams streams) =>
+            _stemOutput.TryGetStem(stem, out streams);
+
+        public void SetGain(float gain) => _stemOutput.SetGain(gain);
 
         public ReadAheadStats GetReadAheadStats() => _readAhead.GetStats();
 
         private void UpdateMixerLatency()
         {
-            var endpointDelayFrames = Math.Max(0, _output.EndpointDelayFrames);
-            uint readAheadFrames = _readAhead.GetStats().TargetFrames;
-            float latency = (readAheadFrames + endpointDelayFrames) / (float) _sampleRate;
-            if (!_songMixer.SetAttribute(ChannelAttribute.MixerLatency, latency))
+            float latency = Math.Max(0, _output.EndpointDelayFrames) / (float) _sampleRate;
+            if (!_volumeMixer.SetAttribute(ChannelAttribute.MixerLatency, latency))
             {
                 YargLogger.LogFormatError("Failed to set song mixer latency: {0}", Bass.LastError);
             }
@@ -375,12 +398,6 @@ namespace YARG.Audio.BASS
             if (!_volumeMixer.SetFlags(flags, BassFlags.MixerChanPause))
             {
                 YargLogger.LogFormatError("Failed to {0} song output: {1}", paused ? "pause" : "play", Bass.LastError);
-            }
-
-            if (BassMix.ChannelFlags(_readAhead.StreamHandle, flags, BassFlags.MixerChanPause) < 0)
-            {
-                YargLogger.LogFormatError("Failed to {0} song read-ahead: {1}", paused ? "pause" : "play",
-                    Bass.LastError);
             }
         }
     }

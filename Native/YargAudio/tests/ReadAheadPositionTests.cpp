@@ -100,7 +100,7 @@ bool run(const char* name, double deviceRate, bool independentClock,
     BassMixBindings mix(BassMixFunctions{&position, nullptr, nullptr});
     const yarg_read_ahead_config config{sizeof(yarg_read_ahead_config), 7, 11,
         SAMPLE_RATE, 1, BLOCK_FRAMES, (TEST_SECONDS + 1) * 1000,
-        independentClock ? 0 : OUTPUT_STREAM, 23};
+        independentClock ? 0 : OUTPUT_STREAM, 23, 1};
     auto stream = ReadAheadStream::create(core, mix, config, nullptr, &timestamp);
     REQUIRE(stream);
     REQUIRE(stream->setCallbackClockEnabled(independentClock) == YARG_AUDIO_OK);

@@ -15,6 +15,7 @@ constexpr std::uint32_t BASS_SAMPLE_FLOAT = 0x100;
 constexpr std::uint32_t BASS_STREAM_DECODE = 0x200000;
 constexpr std::uint32_t BASS_STREAMPROC_END = 0x80000000;
 constexpr int BASS_ERROR_ENDED = 45;
+constexpr std::uint32_t MAX_CHANNELS = 32;
 // Seconds of position history retained.
 constexpr int HISTORY_SECONDS = 12;
 // STFT window length in seconds.
@@ -35,7 +36,7 @@ std::shared_ptr<StretchTempoStream> StretchTempoStream::create(
         return nullptr;
     }
     if (info.frequency < 8000 || info.frequency > 192000 ||
-        info.channels == 0 || info.channels > 8 ||
+        info.channels == 0 || info.channels > MAX_CHANNELS ||
         (info.flags & (BASS_SAMPLE_FLOAT | BASS_STREAM_DECODE)) !=
             (BASS_SAMPLE_FLOAT | BASS_STREAM_DECODE)) {
         return nullptr;

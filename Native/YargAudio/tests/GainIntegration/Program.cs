@@ -11,7 +11,7 @@ internal static class Program
     private static int Main()
     {
         Check(Environment.Is64BitProcess, "Integration probe requires a 64-bit process.");
-        Check(GainDsp.GetAbiVersion() == 30, "Unexpected YargAudio ABI version.");
+        Check(GainDsp.GetAbiVersion() == 31, "Unexpected YargAudio ABI version.");
         Check(Bass.Init(0, 48_000, 0, IntPtr.Zero, IntPtr.Zero), "BASS_Init");
 
         try
@@ -313,6 +313,7 @@ internal static class Program
                 MinimumBlockFrames = 64,
                 BufferMilliseconds = 2,
                 PositionSource = source,
+                OutputChannels = channels,
             };
             using ReadAheadStream stream = ReadAheadStream.Create(config);
             uint finalMixer = CreateMixer(sampleRate, channels);
@@ -355,6 +356,7 @@ internal static class Program
                     positionSource: unchecked((int) mixer),
                     sampleRate: 48_000,
                     channels: 2,
+                    outputChannels: 2,
                     minimumBlockFrames: 64,
                     bufferMilliseconds: 2,
                     useIndependentClock: false,
@@ -399,6 +401,7 @@ internal static class Program
                 positionSource: unchecked((int) source),
                 sampleRate: SAMPLE_RATE,
                 channels: CHANNELS,
+                outputChannels: CHANNELS,
                 minimumBlockFrames: 64,
                 bufferMilliseconds: 250,
                 useIndependentClock: false,
@@ -419,7 +422,7 @@ internal static class Program
                     Check(submitted != ulong.MaxValue && queued >= 0, "observe shared output progress");
                     var expected = Math.Max(0, (long) submitted - queued);
                     System.Threading.Thread.Sleep(2);
-                    Check(stream.TryGetPositionSnapshot(endpointDelayFrames: 12345, out var snapshot),
+                    Check(stream.TryGetPositionSnapshot(endpointDelayFrames: 12345, processingDelayFrames: 0, out var snapshot),
                         $"shared position query failed: error={stream.GetStats().LastError}");
                     var actual = snapshot.HeardPosition;
                     var submittedAfter = Bass.ChannelGetPosition(unchecked((uint) stream.StreamHandle), 0x10000000);
@@ -771,6 +774,7 @@ internal static class Program
         internal uint BufferMilliseconds;
         internal uint OutputStream;
         internal uint PositionSource;
+        internal uint OutputChannels;
     }
 
     private sealed class ReadAheadStream : SafeHandleZeroOrMinusOneIsInvalid

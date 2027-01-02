@@ -15,6 +15,7 @@ struct MockBass {
     bool lockSucceeds = true;
     bool freeSucceeds = true;
     std::uint32_t sampleRate = 44100;
+    std::uint32_t channels = 1;
     BassStreamProc callback = nullptr;
     void* callbackUser = nullptr;
     std::vector<std::string> events;
@@ -37,7 +38,7 @@ int YARG_BASS_CALL lockChannel(std::uint32_t, int lock) {
 int YARG_BASS_CALL getInfo(std::uint32_t, BassChannelInfo* info) {
     mock->events.emplace_back("info");
     info->frequency = mock->sampleRate;
-    info->channels = 1;
+    info->channels = mock->channels;
     info->flags = 0x100 | 0x200000;
     return 1;
 }
@@ -160,6 +161,22 @@ void testLatencyBoundsSpeedChangeResponse() {
     }
 }
 
+void testAcceptsAPairPerStem() {
+    MockBass state;
+    auto core = makeCore(state);
+    int bassError = -1;
+    state.channels = 18;
+    auto stream = StretchTempoStream::create(core, 7, &bassError);
+    REQUIRE(stream);
+    std::vector<float> output(1024 * state.channels, 1.0f);
+    const auto bytes = static_cast<std::uint32_t>(output.size() * sizeof(float));
+    REQUIRE(state.callback(19, output.data(), bytes, state.callbackUser) == bytes);
+    REQUIRE(stream->destroy());
+
+    state.channels = 33;
+    REQUIRE(!StretchTempoStream::create(core, 7, &bassError));
+}
+
 } // namespace
 
 void runStretchTempoStreamTests() {
@@ -167,4 +184,5 @@ void runStretchTempoStreamTests() {
     testDestroyReleasesLockWhenFreeFails();
     testDestroyFailsWhenLockFails();
     testLatencyBoundsSpeedChangeResponse();
+    testAcceptsAPairPerStem();
 }

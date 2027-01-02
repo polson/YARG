@@ -63,8 +63,7 @@ namespace YARG.Audio.BASS
             bool clampStemVolume, bool normalize, OutputChannel? outputChannel)
         {
             bool enableNormalization = normalize && SettingsManager.Settings.EnableNormalization.Value;
-            var stemPipeline = BassStemPipeline.Create(44100, 2, BassFlags.Float | BassFlags.Decode,
-                withWhammyFx: GlobalAudioHandler.UseWhammyFx, withCompressor: true, withNormalization: enableNormalization);
+            var stemPipeline = BassStemPipeline.Create(enableNormalization);
             if (stemPipeline == null)
             {
                 return null;
@@ -104,18 +103,66 @@ namespace YARG.Audio.BASS
             _songEndHandle = BassMix.ChannelSetSync(_longestHandle, SyncFlags.End, 0, sync);
         }
 
+        public void SetLiveStems(IReadOnlyCollection<SongStem> stems)
+        {
+            lock (this)
+            {
+                if (_oneShots.Count > 0 || _toneChannels.Count > 0 || IsOutputPlaying)
+                {
+                    YargLogger.LogError("Live stems must be chosen before playback is set up.");
+                    return;
+                }
+
+                var output = _connection?.Output;
+                DetachOutput();
+                if (_stemPipeline.SetLiveStems(stems))
+                {
+                    _stemPipeline.SetSpeed(_speed, _pitch);
+                    foreach (var channel in _channels.Cast<BassStemChannel>())
+                    {
+                        if (_stemPipeline.Layout.IsLive(channel.Stem))
+                        {
+                            channel.StopControllingSource();
+                        }
+                    }
+                }
+
+                if (output != null && !TryAttachOutput(output))
+                {
+                    YargLogger.LogError("Failed to reconnect the song after choosing its live stems.");
+                }
+            }
+        }
+
         internal bool TryAttachOutput(BassOutput output)
         {
-            var connection = BassSongConnection.Create(output, _stemPipeline.OutputHandle, _bufferLength,
-                BassHelpers.ExponentialVolume(_volume), _outputChannel, _oneShots, _toneChannels);
-            if (connection == null)
+            lock (this)
             {
-                return false;
-            }
+                var connection = BassSongConnection.Create(output, _stemPipeline, _bufferLength,
+                    BassHelpers.ExponentialVolume(_volume), _outputChannel, _oneShots, _toneChannels);
+                if (connection == null)
+                {
+                    return false;
+                }
 
-            _connection = connection;
-            _stemPipeline.SetAttributeWriter(connection.SetSourceAttribute);
-            return true;
+                _connection = connection;
+                _stemPipeline.SetAttributeWriter(connection.SetSourceAttribute);
+                _stemPipeline.SetGainWriter(connection.SetGain);
+                _stemPipeline.ApplyNormalizationGain();
+                AttachLiveStems(connection);
+                return true;
+            }
+        }
+
+        private void AttachLiveStems(BassSongConnection connection)
+        {
+            foreach (var channelsOnLane in _channels.Cast<BassStemChannel>().GroupBy(channel => channel.Stem))
+            {
+                if (connection.TryGetLiveStem(channelsOnLane.Key, out var streams))
+                {
+                    channelsOnLane.First().AttachLiveStreams(streams);
+                }
+            }
         }
 
         internal void ActivateOutput()
@@ -137,24 +184,33 @@ namespace YARG.Audio.BASS
 
         internal void DetachOutput()
         {
-            if (IsOutputPlaying)
+            lock (this)
             {
-                _resumeAfterAttach = true;
-            }
+                if (IsOutputPlaying)
+                {
+                    _resumeAfterAttach = true;
+                }
 
-            foreach (var oneShot in _oneShots)
-            {
-                oneShot.DetachOutput();
-            }
+                foreach (var oneShot in _oneShots)
+                {
+                    oneShot.DetachOutput();
+                }
 
-            foreach (var channel in _toneChannels)
-            {
-                channel.DetachOutput();
-            }
+                foreach (var toneChannel in _toneChannels)
+                {
+                    toneChannel.DetachOutput();
+                }
 
-            _stemPipeline.SetAttributeWriter(null);
-            _connection?.Dispose();
-            _connection = null;
+                foreach (var channel in _channels.Cast<BassStemChannel>())
+                {
+                    channel.DetachLiveStreams();
+                }
+
+                _stemPipeline.SetAttributeWriter(null);
+                _stemPipeline.SetGainWriter(null);
+                _connection?.Dispose();
+                _connection = null;
+            }
         }
 
         public ReadAheadStats GetReadAheadStats() => _connection?.GetReadAheadStats() ?? default;
@@ -225,10 +281,6 @@ namespace YARG.Audio.BASS
         {
             _connection?.FadeTo(0, (int) (duration * SongMetadata.MILLISECOND_FACTOR));
         }
-
-        public double AlignmentDelay => _stemPipeline.AlignmentDelay;
-
-        private double TotalStreamDelay => AlignmentDelay + _playbackDelay;
 
         private double HeardStartDelay => _outputLatency + (_connection?.PlaybackStartDelay ?? 0);
 
@@ -302,8 +354,7 @@ namespace YARG.Audio.BASS
             bool wasPlaying = IsOutputPlaying;
             Pause_Internal();
 
-            double playbackOffset = (HeardStartDelay * _songSpeed) + AlignmentDelay;
-            double preparedPosition = position + playbackOffset;
+            double preparedPosition = position + (HeardStartDelay * _songSpeed);
             double seekPosition = Math.Clamp(preparedPosition, 0, _length);
             double playbackDelay = Math.Max(0, -preparedPosition);
 
@@ -339,14 +390,10 @@ namespace YARG.Audio.BASS
 
         protected override bool AddChannels_Internal(Stream stream, params StemInfo[] stemInfos)
         {
-            double previousAlignmentDelay = AlignmentDelay;
             if (!_stemPipeline.AddStems(stream, stemInfos, out var createdStems))
             {
                 return false;
             }
-
-            _lastSongPosition -= AlignmentDelay - previousAlignmentDelay;
-            RefreshToneChannels();
 
             foreach (var stem in createdStems)
             {
@@ -400,7 +447,7 @@ namespace YARG.Audio.BASS
             _connection?.SetOutputChannel(channel);
 
             // Keep the guide tone on the same speaker pair as the music when the setting changes
-            // mid-song, matching the routing just applied to the tempo stream above.
+            // mid-song, matching the routing just applied to the stem mix above.
             foreach (var toneChannel in _toneChannels)
             {
                 toneChannel.SetOutputChannel(ToneOutputChannel);
@@ -476,12 +523,12 @@ namespace YARG.Audio.BASS
 
         public override ToneChannel? CreateToneChannel(double volume, double fadeDuration)
         {
-            // The tone is rendered onto the song mixer, which puts it inside the buffered song
+            // The tone is rendered onto the direct mixer, which puts it inside the buffered song
             // branch: it travels through the read-ahead buffer alongside the music it is mixed into,
             // and it follows song volume and fades. It also stays out of the data behind
-            // GetFFTData, which is read from the tempo stream upstream of this point and drives the
-            // venue visuals. Song position comes from the tempo stream, so the offset below is the
-            // same mapping ConvertTempoBytesToSongPosition applies on the game thread.
+            // GetFFTData, which is read from the stem mix alone and drives the venue visuals. Song
+            // position comes from the tempo stream, so the offset below is the same mapping
+            // ConvertTempoBytesToSongPosition applies on the game thread.
             var channel = BassToneChannel.Create(_stemPipeline.OutputHandle, volume, fadeDuration);
             if (channel == null)
             {
@@ -493,7 +540,7 @@ namespace YARG.Audio.BASS
             // the configured pair instead of every speaker.
             channel.SetOutputChannel(ToneOutputChannel);
 
-            // The song mixer is recreated on every output device change, so the channel is tracked
+            // The direct mixer is recreated on every output device change, so the channel is tracked
             // here and re-attached by BassSongConnection.Create as one-shots are. With no connection
             // yet it stays registered and unattached, and the next TryAttachOutput picks it up.
             if (_connection != null && !_connection.AttachTone(channel))
@@ -513,7 +560,7 @@ namespace YARG.Audio.BASS
         /// Maps a tempo stream position in seconds onto a song position. Published to the native
         /// tone DSP, which reads the tempo stream directly on the render thread.
         /// </summary>
-        private double SongTimeOffset => _seekPosition - TotalStreamDelay;
+        private double SongTimeOffset => _seekPosition - _playbackDelay;
 
         /// <summary>
         /// The output channel the guide tone should render into, taken from the song's own
@@ -598,7 +645,7 @@ namespace YARG.Audio.BASS
             {
                 if (snapshot.HeardPosition >= _positionBeforeSeek)
                 {
-                    heardPosition = _lastSongPosition = _seekPosition - TotalStreamDelay;
+                    heardPosition = _lastSongPosition = _seekPosition - _playbackDelay;
                     return false;
                 }
 
@@ -624,7 +671,7 @@ namespace YARG.Audio.BASS
         private bool TryConvertTempoBytesToSongPosition(long tempoBytes, out double position)
         {
             bool succeeded = _stemPipeline.TryGetPositionSeconds(tempoBytes, out double seconds);
-            position = succeeded ? seconds - TotalStreamDelay + _seekPosition : _lastSongPosition;
+            position = succeeded ? seconds - _playbackDelay + _seekPosition : _lastSongPosition;
             return succeeded;
         }
 
@@ -639,7 +686,7 @@ namespace YARG.Audio.BASS
             _seekPending = _positionBeforeSeek > 0;
             _seekPosition = seekPosition;
             _playbackDelay = playbackDelay;
-            _lastSongPosition = seekPosition - TotalStreamDelay;
+            _lastSongPosition = seekPosition - _playbackDelay;
             RefreshToneChannels();
         }
     }

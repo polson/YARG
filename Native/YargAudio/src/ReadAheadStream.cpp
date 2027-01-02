@@ -177,7 +177,8 @@ int ReadAheadStream::setSourceAttribute(std::uint32_t channel,
 }
 
 int ReadAheadStream::getPositionSnapshot(std::uint32_t endpointDelayFrames,
-    yarg_read_ahead_position_snapshot& snapshot) noexcept {
+    yarg_read_ahead_position_snapshot& snapshot,
+    std::uint32_t processingDelayFrames) noexcept {
     if (!renderer_) {
         return YARG_AUDIO_ERROR_INVALID_ARGUMENT;
     }
@@ -195,7 +196,7 @@ int ReadAheadStream::getPositionSnapshot(std::uint32_t endpointDelayFrames,
         bool read;
         if (config_.output_stream == 0) {
             read = renderer_->sourcePositionSnapshot(remainingPlaybackDelayFrames(
-                endpointDelayFrames, timestampProvider_()), position);
+                endpointDelayFrames, timestampProvider_()) + processingDelayFrames, position);
         } else {
             if (!bass_.lockChannel(config_.output_stream, true)) {
                 lastError_.store(bass_.error(), std::memory_order_relaxed);
@@ -206,7 +207,7 @@ int ReadAheadStream::getPositionSnapshot(std::uint32_t endpointDelayFrames,
                 lastError_.store(bass_.error(), std::memory_order_relaxed);
             }
             read = bytes >= 0 && renderer_->sourcePositionSnapshot(
-                static_cast<std::uint32_t>(bytes / (config_.channels * sizeof(float))), position);
+                static_cast<std::uint32_t>(bytes / (config_.output_channels * sizeof(float))) + processingDelayFrames, position);
             bass_.lockChannel(config_.output_stream, false);
         }
         if (!read) {

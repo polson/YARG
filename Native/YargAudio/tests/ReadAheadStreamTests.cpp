@@ -150,13 +150,13 @@ std::int64_t heardPosition(ReadAheadStream& stream, std::uint32_t endpointDelayF
 
 yarg_read_ahead_config config(std::uint32_t milliseconds) {
     return yarg_read_ahead_config{sizeof(yarg_read_ahead_config), 7, 11,
-        1000, 1, 4, milliseconds, 0, 23};
+        1000, 1, 4, milliseconds, 0, 23, 1};
 }
 
 yarg_read_ahead_config configAtRate(std::uint32_t milliseconds,
     std::uint32_t sampleRate) {
     return yarg_read_ahead_config{sizeof(yarg_read_ahead_config), 7, 11,
-        sampleRate, 1, 4, milliseconds, 0, 23};
+        sampleRate, 1, 4, milliseconds, 0, 23, 1};
 }
 
 void testPrefillConsumptionPositionAndResize() {
@@ -215,6 +215,7 @@ void testLiveBufferChangesPreservePlayback() {
         auto mix = makeMix();
         auto settings = configAtRate(0, 44100);
         settings.channels = channels;
+        settings.output_channels = channels;
         settings.minimum_block_frames = 128;
         settings.output_stream = state.outputStream;
         auto stream = ReadAheadStream::create(core, mix, settings, nullptr);
@@ -813,6 +814,7 @@ void testSharedQueuePositionAndLifecycle() {
         auto mix = makeMix();
         auto settings = config(4);
         settings.channels = channels;
+        settings.output_channels = channels;
         settings.output_stream = state.outputStream;
         auto stream = ReadAheadStream::create(core, mix, settings, nullptr);
         REQUIRE(stream);
@@ -854,6 +856,42 @@ void testSharedQueuePositionAndLifecycle() {
         REQUIRE(state.outputLocks == state.outputUnlocks);
         REQUIRE(!state.outputLocked);
         REQUIRE(stream->destroy(nullptr));
+    }
+}
+
+void testProcessingDelayMovesHeardPositionBack() {
+    for (const bool sharedOutput : {false, true}) {
+        FakeClock clock;
+        fakeClock = &clock;
+        MockBass state;
+        state.channels = 10;
+        state.outputStream = sharedOutput ? 29 : 0;
+        state.availableFrames.store(64);
+        state.positionFromDecodedFrames = true;
+        auto core = makeCore(state);
+        auto mix = makeMix();
+        auto settings = config(4);
+        settings.channels = state.channels;
+        settings.output_stream = state.outputStream;
+        settings.output_channels = 2;
+        auto stream = ReadAheadStream::create(core, mix, settings, nullptr, &fakeTimestamp);
+        REQUIRE(stream);
+        REQUIRE(stream->prefill(2000) == YARG_AUDIO_OK);
+        std::vector<float> output(8 * state.channels);
+        state.callback(19, output.data(), output.size() * sizeof(float), state.callbackUser);
+
+        state.outputBytes = 2 * settings.output_channels * sizeof(float);
+        const std::uint32_t queued = sharedOutput ? 2 : 0;
+        yarg_read_ahead_position_snapshot before{sizeof(yarg_read_ahead_position_snapshot)};
+        yarg_read_ahead_position_snapshot delayed{sizeof(yarg_read_ahead_position_snapshot)};
+        REQUIRE(stream->getPositionSnapshot(0, before) == YARG_AUDIO_OK);
+        REQUIRE(before.heard_position == 8 - queued);
+        REQUIRE(stream->getPositionSnapshot(0, delayed, 3) == YARG_AUDIO_OK);
+        REQUIRE(delayed.heard_position == 5 - queued);
+        REQUIRE(stream->getPositionSnapshot(0, delayed, 200) == YARG_AUDIO_OK);
+        REQUIRE(delayed.heard_position == 0);
+        REQUIRE(stream->destroy(nullptr));
+        fakeClock = nullptr;
     }
 }
 
@@ -920,6 +958,7 @@ void runReadAheadStreamTests() {
     testCallbackRateUpdateDoesNotStepPosition();
     testCallbackClockRetainsFractionalFrames();
     testSharedQueuePositionAndLifecycle();
+    testProcessingDelayMovesHeardPositionBack();
     testSharedQueueErrorsReleaseOutput();
     testSourceFailureIsReported();
 }
